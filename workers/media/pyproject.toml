@@ -1,0 +1,25 @@
+[project]
+name = "spinoffly-media"
+version = "0.1.0"
+description = "Spinoffly media worker: probe, audio, previews, transcription, ranking, rendering"
+requires-python = ">=3.12"
+dependencies = [
+  "psycopg[binary]>=3.2,<4",
+  "boto3>=1.35,<2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.3"]
+
+[project.scripts]
+spinoffly-worker = "spinoffly_media.main:main"
+
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["spinoffly_media*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

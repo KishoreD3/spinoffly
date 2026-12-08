@@ -1,0 +1,200 @@
+import { zValidator } from './validate.js';
+import { clips, feedbackEvents, videos, type Database } from '@spinoffly/db';
+import {
+  ClipActionBody,
+  CompleteUploadBody,
+  CreateUploadBody,
+  UPLOAD_PART_BYTES,
+  type ClipDto,
+  type CreateUploadResponse,
+  type VideoDto,
+} from '@spinoffly/shared';
+import { and, desc, eq } from 'drizzle-orm';
+import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { cors } from 'hono/cors';
+import { HTTPException } from 'hono/http-exception';
+import { requestId } from 'hono/request-id';
+import { secureHeaders } from 'hono/secure-headers';
+import { timing } from 'hono/timing';
+import { requireWorkspace, type AuthVars } from './auth.js';
+import { UPLOAD_PIPELINE, enqueueJobs } from './jobs.js';
+import type { Storage } from './storage.js';
+
+export interface AppDeps {
+  db: Database;
+  storage: Storage;
+  webOrigin: string;
+  devWorkspaceId?: string;
+}
+
+const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
+
+function uuidParam(value: string | undefined): string {
+  if (!value || !isUuid(value)) throw new HTTPException(404, { message: 'Not found' });
+  return value;
+}
+
+export function createApp(deps: AppDeps) {
+  const { db, storage } = deps;
+
+  const toVideoDto = (v: typeof videos.$inferSelect): VideoDto => ({
+    id: v.id,
+    title: v.title,
+    status: v.status,
+    durationSeconds: v.durationSeconds === null ? null : Number(v.durationSeconds),
+    previewUrl: v.previewKey ? storage.publicUrl(v.previewKey) : null,
+    createdAt: v.createdAt.toISOString(),
+  });
+
+  const app = new Hono<{ Variables: AuthVars }>();
+
+  app.use('*', requestId());
+  app.use('*', timing());
+  app.use('*', secureHeaders());
+  app.use('*', cors({ origin: deps.webOrigin, allowMethods: ['GET', 'POST'], maxAge: 600 }));
+  // JSON bodies only; video bytes go straight to storage.
+  app.use('*', bodyLimit({ maxSize: 256 * 1024 }));
+
+  app.get('/health', (c) => c.json({ ok: true }));
+
+  const v1 = new Hono<{ Variables: AuthVars }>();
+  v1.use('*', requireWorkspace(deps.devWorkspaceId));
+
+  // Start a direct-to-storage multipart upload.
+  v1.post('/uploads', zValidator('json', CreateUploadBody), async (c) => {
+    const body = c.req.valid('json');
+    const workspaceId = c.get('workspaceId');
+    const ext = body.contentType === 'video/quicktime' ? 'mov' : 'mp4';
+    const videoId = crypto.randomUUID();
+    const sourceKey = `sources/${workspaceId}/${videoId}.${ext}`;
+
+    const uploadId = await storage.startMultipart(sourceKey, body.contentType);
+    const partCount = Math.ceil(body.bytes / UPLOAD_PART_BYTES);
+    const [partUrls] = await Promise.all([
+      storage.presignParts(sourceKey, uploadId, partCount),
+      db.insert(videos).values({
+        id: videoId,
+        workspaceId,
+        title: body.title,
+        sourceKey,
+        sourceBytes: body.bytes,
+        contentType: body.contentType,
+      }),
+    ]);
+
+    const res: CreateUploadResponse = { videoId, uploadId, partBytes: UPLOAD_PART_BYTES, partUrls };
+    return c.json(res, 201);
+  });
+
+  // Finish the upload and start the pipeline.
+  v1.post('/videos/:id/complete', zValidator('json', CompleteUploadBody), async (c) => {
+    const id = uuidParam(c.req.param('id'));
+    const body = c.req.valid('json');
+    const workspaceId = c.get('workspaceId');
+
+    const [video] = await db
+      .select()
+      .from(videos)
+      .where(and(eq(videos.id, id), eq(videos.workspaceId, workspaceId)))
+      .limit(1);
+    if (!video) throw new HTTPException(404, { message: 'Not found' });
+    if (video.status !== 'uploading') throw new HTTPException(409, { message: 'Upload already completed' });
+
+    await storage.completeMultipart(video.sourceKey, body.uploadId, body.parts);
+
+    const updated = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .update(videos)
+        .set({ status: 'processing', updatedAt: new Date() })
+        .where(and(eq(videos.id, id), eq(videos.status, 'uploading')))
+        .returning();
+      if (!row) throw new HTTPException(409, { message: 'Upload already completed' });
+      await enqueueJobs(tx as unknown as Database, id, UPLOAD_PIPELINE);
+      return row;
+    });
+
+    return c.json(toVideoDto(updated));
+  });
+
+  v1.get('/videos', async (c) => {
+    const rows = await db
+      .select()
+      .from(videos)
+      .where(eq(videos.workspaceId, c.get('workspaceId')))
+      .orderBy(desc(videos.createdAt))
+      .limit(50);
+    return c.json(rows.map(toVideoDto));
+  });
+
+  v1.get('/videos/:id', async (c) => {
+    const id = uuidParam(c.req.param('id'));
+    const [video] = await db
+      .select()
+      .from(videos)
+      .where(and(eq(videos.id, id), eq(videos.workspaceId, c.get('workspaceId'))))
+      .limit(1);
+    if (!video) throw new HTTPException(404, { message: 'Not found' });
+    return c.json(toVideoDto(video));
+  });
+
+  // One joined query: ownership check and the ranked list together.
+  v1.get('/videos/:id/clips', async (c) => {
+    const id = uuidParam(c.req.param('id'));
+    const rows = await db
+      .select({
+        id: clips.id,
+        title: clips.title,
+        startSeconds: clips.startSeconds,
+        endSeconds: clips.endSeconds,
+        score: clips.score,
+        reasons: clips.reasons,
+        status: clips.status,
+      })
+      .from(clips)
+      .innerJoin(videos, eq(videos.id, clips.videoId))
+      .where(and(eq(clips.videoId, id), eq(videos.workspaceId, c.get('workspaceId'))))
+      .orderBy(desc(clips.score));
+    const out: ClipDto[] = rows.map((r) => ({
+      ...r,
+      startSeconds: Number(r.startSeconds),
+      endSeconds: Number(r.endSeconds),
+    }));
+    c.header('Cache-Control', 'private, max-age=5');
+    return c.json(out);
+  });
+
+  // Approve / skip / restore a clip. Every action is also logged as feedback for the ranking model.
+  v1.post('/clips/:id/action', zValidator('json', ClipActionBody), async (c) => {
+    const id = uuidParam(c.req.param('id'));
+    const { action } = c.req.valid('json');
+    const workspaceId = c.get('workspaceId');
+    const status = action === 'approve' ? 'approved' : action === 'skip' ? 'skipped' : 'suggested';
+
+    const result = await db.transaction(async (tx) => {
+      const [owned] = await tx
+        .select({ id: clips.id })
+        .from(clips)
+        .innerJoin(videos, eq(videos.id, clips.videoId))
+        .where(and(eq(clips.id, id), eq(videos.workspaceId, workspaceId)))
+        .limit(1);
+      if (!owned) return null;
+      const [row] = await tx.update(clips).set({ status, updatedAt: new Date() }).where(eq(clips.id, id)).returning();
+      await tx.insert(feedbackEvents).values({ workspaceId, clipId: id, kind: action });
+      return row;
+    });
+    if (!result) throw new HTTPException(404, { message: 'Not found' });
+    return c.json({ id: result.id, status: result.status });
+  });
+
+  app.route('/v1', v1);
+
+  app.notFound((c) => c.json({ error: 'Not found' }, 404));
+  app.onError((err, c) => {
+    if (err instanceof HTTPException) return c.json({ error: err.message }, err.status);
+    console.error(JSON.stringify({ level: 'error', requestId: c.get('requestId'), message: String(err) }));
+    return c.json({ error: 'Something went wrong' }, 500);
+  });
+
+  return app;
+}

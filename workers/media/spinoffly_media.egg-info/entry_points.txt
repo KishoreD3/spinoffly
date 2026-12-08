@@ -1,0 +1,2 @@
+[console_scripts]
+spinoffly-worker = spinoffly_media.main:main

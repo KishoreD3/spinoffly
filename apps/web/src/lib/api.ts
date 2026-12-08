@@ -1,0 +1,71 @@
+import { UPLOAD_PART_BYTES, type ClipDto, type CreateUploadResponse, type VideoDto } from '@spinoffly/shared';
+
+const BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8787';
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${BASE}${path}`, {
+    ...init,
+    headers: { 'content-type': 'application/json', ...(init?.headers ?? {}) },
+    credentials: 'include',
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? `Request failed (${res.status})`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  listVideos: () => request<VideoDto[]>('/v1/videos'),
+  getVideo: (id: string) => request<VideoDto>(`/v1/videos/${id}`),
+  listClips: (videoId: string) => request<ClipDto[]>(`/v1/videos/${videoId}/clips`),
+  clipAction: (clipId: string, action: 'approve' | 'skip' | 'restore') =>
+    request<{ id: string; status: ClipDto['status'] }>(`/v1/clips/${clipId}/action`, {
+      method: 'POST',
+      body: JSON.stringify({ action }),
+    }),
+};
+
+/**
+ * Uploads a video straight to storage in 16 MB parts, 4 at a time, then starts processing.
+ * `onProgress` receives 0–1. Failed parts are retried up to 3 times.
+ */
+export async function uploadVideo(file: File, title: string, onProgress?: (fraction: number) => void) {
+  const contentType = file.type === 'video/quicktime' ? 'video/quicktime' : 'video/mp4';
+  const start = await request<CreateUploadResponse>('/v1/uploads', {
+    method: 'POST',
+    body: JSON.stringify({ title, contentType, bytes: file.size }),
+  });
+
+  const parts: { partNumber: number; etag: string }[] = [];
+  let done = 0;
+  const queue = start.partUrls.map((url, i) => ({ url, partNumber: i + 1 }));
+
+  const uploadPart = async ({ url, partNumber }: { url: string; partNumber: number }) => {
+    const blob = file.slice((partNumber - 1) * UPLOAD_PART_BYTES, partNumber * UPLOAD_PART_BYTES);
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const res = await fetch(url, { method: 'PUT', body: blob });
+        if (!res.ok) throw new Error(`part ${partNumber} failed (${res.status})`);
+        const etag = res.headers.get('ETag');
+        if (!etag) throw new Error('storage did not return an ETag (check bucket CORS ExposeHeaders)');
+        parts.push({ partNumber, etag });
+        onProgress?.(++done / queue.length);
+        return;
+      } catch (err) {
+        if (attempt >= 3) throw err;
+        await new Promise((r) => setTimeout(r, 1000 * attempt));
+      }
+    }
+  };
+
+  const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) await uploadPart(next);
+  });
+  await Promise.all(workers);
+
+  return request<VideoDto>(`/v1/videos/${start.videoId}/complete`, {
+    method: 'POST',
+    body: JSON.stringify({ uploadId: start.uploadId, parts }),
+  });
+}

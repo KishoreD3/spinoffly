@@ -1,0 +1,377 @@
+'use client';
+
+// Ported from the Figma Make prototype (AI Creator Producer Dashboard). Screens use sample data in Phase 1;
+// Phase 2 replaces the sample constants with data from `@/lib/api`, screen by screen.
+import { useEffect, useState, type ReactNode } from 'react';
+
+type Screen = 'dashboard' | 'onboarding' | 'upload' | 'clips' | 'editor' | 'publish' | 'debrief' | 'ideas' | 'settings';
+
+type IconName =
+  | 'loop' | 'dashboard' | 'upload' | 'clips' | 'calendar' | 'chart' | 'bulb' | 'settings'
+  | 'youtube' | 'instagram' | 'tiktok' | 'linkedin' | 'check' | 'chevron' | 'edit' | 'play'
+  | 'clock' | 'more' | 'trash' | 'link' | 'spark' | 'close' | 'arrow';
+
+const ICONS: Record<IconName, ReactNode> = {
+  loop: <><path d="M7 7h9.5a4.5 4.5 0 0 1 0 9H8" /><path d="m10 19-3-3 3-3M17 5l-3 2 3 2" /></>,
+  dashboard: <><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></>,
+  upload: <><path d="M12 16V4m0 0L7 9m5-5 5 5" /><path d="M4 15v5h16v-5" /></>,
+  clips: <><rect x="4" y="3" width="16" height="18" rx="2" /><path d="m10 9 5 3-5 3V9Z" /></>,
+  calendar: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M16 3v4M8 3v4M3 10h18" /></>,
+  chart: <path d="M4 19V9m6 10V5m6 14v-7m5 7H2" />,
+  bulb: <><path d="M9 18h6M10 22h4" /><path d="M8.3 15.7A7 7 0 1 1 16 15.5c-1 .8-1 1.4-1 2.5H9c0-1.1 0-1.6-.7-2.3Z" /></>,
+  settings: <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6v-.2h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z" /></>,
+  youtube: <><rect x="2.5" y="6" width="19" height="12" rx="4" /><path d="m10 9 5 3-5 3V9Z" /></>,
+  instagram: <><rect x="3" y="3" width="18" height="18" rx="5" /><circle cx="12" cy="12" r="4" /><path d="M17.5 6.5h.01" /></>,
+  tiktok: <><path d="M14 4v11.2a4.2 4.2 0 1 1-3-4V15a1.5 1.5 0 1 0 0 2.8" /><path d="M14 4c1 2.7 2.7 4 5 4" /></>,
+  linkedin: <><rect x="4" y="9" width="4" height="11" /><path d="M6 4.5v.1M12 20V9h4v2c.8-1.3 4-1.5 4 2.8V20" /></>,
+  check: <path d="m5 12 4 4L19 6" />,
+  chevron: <path d="m9 18 6-6-6-6" />,
+  edit: <><path d="m4 16-.8 4 4-.8L18 8.4 15.6 6 4 16Z" /><path d="m14 7 3 3" /></>,
+  play: <path d="m9 7 8 5-8 5V7Z" />,
+  clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>,
+  more: <><circle cx="5" cy="12" r="1" fill="currentColor" /><circle cx="12" cy="12" r="1" fill="currentColor" /><circle cx="19" cy="12" r="1" fill="currentColor" /></>,
+  trash: <path d="M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14M10 11v6m4-6v6" />,
+  link: <><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1.2 1.2" /><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1.2-1.2" /></>,
+  spark: <path d="m12 2 1.5 6.5L20 10l-6.5 1.5L12 18l-1.5-6.5L4 10l6.5-1.5L12 2Z" />,
+  close: <path d="m6 6 12 12M18 6 6 18" />,
+  arrow: <path d="M5 12h14m-5-5 5 5-5 5" />,
+};
+
+function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
+  return <svg aria-hidden="true" className="icon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{ICONS[name]}</svg>;
+}
+
+function Button({ children, variant = 'primary', icon, onClick, className = '', type = 'button' }: {
+  children: ReactNode; variant?: 'primary' | 'secondary' | 'dark' | 'ghost' | 'danger' | 'light'; icon?: IconName; onClick?: () => void; className?: string; type?: 'button' | 'submit';
+}) {
+  return <button type={type} className={`btn btn-${variant} ${className}`} onClick={onClick}>{icon && <Icon name={icon} size={17} />}<span>{children}</span></button>;
+}
+
+function PageTitle({ eyebrow, title, description, action }: { eyebrow?: ReactNode; title: ReactNode; description?: string; action?: ReactNode }) {
+  return <header className="page-header"><div>{eyebrow && <p className="eyebrow">{eyebrow}</p>}<h1>{title}</h1>{description && <p className="page-description">{description}</p>}</div>{action}</header>;
+}
+
+function Badge({ children, tone = 'neutral' }: { children: ReactNode; tone?: 'blue' | 'orange' | 'neutral' | 'dark' }) {
+  return <span className={`badge badge-${tone}`}>{children}</span>;
+}
+
+const navItems: { id: Screen; label: string; icon: IconName; soon?: boolean }[] = [
+  { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
+  { id: 'upload', label: 'Upload', icon: 'upload' },
+  { id: 'clips', label: 'Clip Picker', icon: 'clips' },
+  { id: 'publish', label: 'Publish', icon: 'calendar' },
+  { id: 'debrief', label: 'Debrief', icon: 'chart', soon: true },
+  { id: 'ideas', label: 'Ideas', icon: 'bulb' },
+  { id: 'settings', label: 'Settings', icon: 'settings' },
+];
+
+function Sidebar({ screen, setScreen }: { screen: Screen; setScreen: (s: Screen) => void }) {
+  const [moreOpen, setMoreOpen] = useState(false);
+  const go = (destination: Screen) => { setScreen(destination); setMoreOpen(false); };
+  return <><aside className="sidebar">
+    <button className="brand" onClick={() => setScreen('dashboard')} aria-label="Spinoffly dashboard"><svg className="brand-mark" viewBox="0 0 36 36" aria-hidden="true"><circle cx="14" cy="18" r="10" fill="currentColor" /><path d="M21 13.5 27 10M21 22.5l6 3.5" stroke="currentColor" strokeWidth="2" /><circle cx="29.5" cy="8.5" r="4.5" fill="currentColor" /><circle cx="29.5" cy="27.5" r="4.5" fill="currentColor" /></svg><span>Spinoffly</span></button>
+    <nav className="side-nav" aria-label="Main navigation">
+      {navItems.map(item => <button key={item.id} className={`nav-item ${screen === item.id || (screen === 'editor' && item.id === 'clips') ? 'active' : ''}`} onClick={() => setScreen(item.id)}>
+        <Icon name={item.icon} size={19} /><span>{item.label}</span>{item.soon && <span className="soon-badge">Soon</span>}
+      </button>)}
+    </nav>
+    <div className="sidebar-bottom">
+      <p className="side-label">CONNECTED</p>
+      <div className="connected-icons"><span><Icon name="youtube" size={16} /></span><span><Icon name="instagram" size={16} /></span><span><Icon name="linkedin" size={16} /></span><span className="muted-platform"><Icon name="tiktok" size={16} /></span></div>
+      <button className="setup-link" onClick={() => setScreen('onboarding')}>Account setup <Icon name="chevron" size={15} /></button>
+      <div className="plan-row"><div className="avatar">AS</div><div><strong>Creator plan</strong><small>Arjun Sharma</small></div><Icon name="more" size={17} /></div>
+    </div>
+  </aside>
+  <nav className="mobile-nav" aria-label="Mobile navigation">
+    {navItems.filter(item => ['dashboard', 'clips', 'publish', 'debrief'].includes(item.id)).map(item => <button key={item.id} className={screen === item.id ? 'active' : ''} onClick={() => go(item.id)}><Icon name={item.icon} size={20} /><span>{item.label.replace(' Picker', '')}</span></button>)}
+    <button className={moreOpen || ['upload', 'ideas', 'settings', 'onboarding'].includes(screen) ? 'active' : ''} onClick={() => setMoreOpen(true)}><Icon name="more" size={20} /><span>More</span></button>
+  </nav>
+  {moreOpen && <><button className="more-scrim" aria-label="Close more menu" onClick={() => setMoreOpen(false)} /><section className="more-sheet"><div className="sheet-handle" /><div className="drawer-header"><h2>More</h2><button className="icon-button" onClick={() => setMoreOpen(false)} aria-label="Close"><Icon name="close" /></button></div>{([
+    ['upload', 'Upload', 'upload'], ['ideas', 'Ideas', 'bulb'], ['settings', 'Settings', 'settings'], ['onboarding', 'Account setup', 'loop'],
+  ] as const).map(([id, label, icon]) => <button key={id} onClick={() => go(id)}><Icon name={icon} /><span>{label}</span><Icon name="chevron" size={17} /></button>)}</section></>}</>;
+}
+
+function StatTile({ label, value, sub, positive }: { label: string; value: string; sub: string; positive?: boolean }) {
+  return <article className="stat-tile"><p className="stat-label">{label}</p><p className="stat-value">{value}</p><p className={positive ? 'positive' : 'muted'}>{sub}</p></article>;
+}
+
+function LanguagePills({ selected, onSelect, includeOther = false }: { selected: string; onSelect: (v: string) => void; includeOther?: boolean }) {
+  const values = includeOther ? ['English', 'Hinglish', 'Hindi', 'Tamil', 'Other'] : ['English', 'Hinglish', 'हिन्दी', 'Tamil'];
+  return <div className="pill-group" role="group" aria-label="Caption language">{values.map(v => <button key={v} className={selected === v ? 'selected' : ''} aria-pressed={selected === v} onClick={() => onSelect(v)}>{v}</button>)}</div>;
+}
+
+function PlatformIcon({ platform }: { platform: string }) {
+  const map: Record<string, IconName> = { YouTube: 'youtube', Instagram: 'instagram', TikTok: 'tiktok', LinkedIn: 'linkedin', Shorts: 'youtube', Reels: 'instagram' };
+  return <span className={`platform-icon ${platform.toLowerCase().replace(' ', '-')}`}><Icon name={map[platform] || 'play'} size={17} /></span>;
+}
+
+const clipData = [
+  { id: 1, title: 'Kya aapko pata hai brands kitna pay karte hain?', score: 92, duration: '0:42', reason: 'Question opener · pricing topic · answers a question asked 47 times in your comments' },
+  { id: 2, title: 'The invoice I chased for 6 months', score: 84, duration: '0:36', reason: 'Story clip · best on Shorts for you · suggest English captions' },
+  { id: 3, title: '5 apps I use every day', score: 41, duration: '0:29', reason: 'List-style clips have been flat for you 3 weeks running. Generic tools would rank this high.' },
+  { id: 4, title: 'The usage rights line most creators miss', score: 38, duration: '0:34', reason: 'Useful detail · narrower topic than your usual pricing clips' },
+  { id: 5, title: 'My first ₹1 lakh brand month', score: 35, duration: '0:48', reason: 'Personal milestone · moderate saves predicted on Reels' },
+  { id: 6, title: 'Never send a rate without this question', score: 33, duration: '0:31', reason: 'Question hook · overlaps with a clip you posted last month' },
+  { id: 7, title: 'Freelancing advice I would ignore', score: 29, duration: '0:39', reason: 'Opinion clip · lower topic match for your current audience' },
+  { id: 8, title: 'How I structure a brand proposal', score: 26, duration: '0:45', reason: 'Educational clip · slow first three seconds' },
+  { id: 9, title: 'The creator tool I stopped paying for', score: 22, duration: '0:27', reason: 'List-style topic · category has been flat for three weeks' },
+];
+
+const languageCaptions: Record<string, [string, string, string]> = {
+  English: ['Are brands underpaying you? Here is how I tripled my rates in 40 seconds.', 'Why are brands underpaying you? The exact rate math I use.', "Most creators price by guesswork. Here's the 3-line formula that tripled my rates…"],
+  Hinglish: ['Brands aapko kam pay kar rahe hain? Maine rates 3× kaise kiye, 40 sec mein.', 'Brand rates guess mat karo. Yeh exact calculation use karo.', 'Most creators rates guess karte hain. Yeh 3-line formula ne mere rates triple kiye…'],
+  'हिन्दी': ['क्या ब्रांड आपको कम पैसे दे रहे हैं? मैंने अपने रेट तीन गुना कैसे किए।', 'ब्रांड आपको कम भुगतान क्यों करते हैं? मेरा सटीक रेट फ़ॉर्मूला।', 'अधिकतर क्रिएटर अंदाज़े से कीमत तय करते हैं। यह है मेरा तीन लाइन का फ़ॉर्मूला…'],
+  Tamil: ['பிராண்டுகள் உங்களுக்கு குறைவாக பணம் தருகிறார்களா? என் கட்டணத்தை 3 மடங்கு உயர்த்திய விதம்.', 'பிராண்டுகள் ஏன் குறைவாக செலுத்துகின்றன? நான் பயன்படுத்தும் சரியான கணக்கு.', 'பல படைப்பாளிகள் ஊகித்து விலை சொல்கிறார்கள். என் மூன்று வரி சூத்திரம் இதோ…'],
+};
+
+const platformTimes = [
+  { platform: 'Instagram', time: 'Tue 7:30 pm' },
+  { platform: 'YouTube', time: 'Wed 6:00 pm' },
+  { platform: 'LinkedIn', time: 'Thu 9:00 am' },
+];
+
+function VideoThumb({ duration, rank, wide = false, clip = 1, fit }: { duration?: string; rank?: number; wide?: boolean; clip?: number; fit?: number }) {
+  const captions = ['RATE MATH', 'INVOICE STORY', 'DAILY APPS'];
+  const n = ((clip - 1) % 3) + 1;
+  return <div className={`video-thumb clip-${n} ${wide ? 'wide' : ''}`}><img src={`/images/creator-${n}.webp`} alt="" width={480} height={860} loading="lazy" decoding="async" /><span className="thumb-shade" /><strong className="thumb-caption">{captions[n - 1]}</strong>{rank && <span className="rank">#{rank}</span>}{fit !== undefined && <span className={`thumb-fit ${fit < 70 ? 'weak' : ''}`}>{fit} fit</span>}<span className="play-dot"><Icon name="play" size={17} /></span>{duration && <span className="duration">{duration}</span>}</div>;
+}
+
+function ClipCard({ clip, selected, approved, onSelect, onApprove, onSkip, onTrim }: {
+  clip: typeof clipData[number]; selected: boolean; approved: boolean; onSelect: () => void; onApprove: () => void; onSkip: () => void; onTrim: () => void;
+}) {
+  return <article className={`clip-card ${selected ? 'selected' : ''} ${approved ? 'approved just-approved' : ''}`}>
+    <button className="clip-select" onClick={onSelect} aria-label={`Select clip: ${clip.title}`} aria-pressed={selected}>
+      <VideoThumb duration={clip.duration} rank={clip.id} clip={clip.id} fit={clip.score} />
+      <div className="clip-info">
+        <div className="clip-top"><h3>“{clip.title}”</h3></div>
+        <p className="reason">{clip.reason}</p>
+      </div></button>
+    <div className="clip-actions">
+      {approved ? <span className="approved-badge"><span><Icon name="check" size={13} /></span>Approved</span> : <span className="approve-wrap"><button className="clip-icon-action approve" onClick={onApprove} aria-label={clip.id === 3 ? 'Approve anyway' : 'Approve'} title={clip.id === 3 ? 'Approve anyway' : 'Approve'}><Icon name="check" size={18} /></button></span>}
+      {approved && <span className="burst">{Array.from({ length: 9 }).map((_, i) => <i className={`burst-dot dot-${i + 1}`} key={i} />)}</span>}
+      <button className="clip-icon-action" onClick={onSkip} aria-label="Skip" title="Skip"><Icon name="close" size={18} /></button>
+      <button className="clip-icon-action" onClick={onTrim} aria-label="Trim" title="Trim"><Icon name="edit" size={18} /></button>
+    </div>
+  </article>;
+}
+
+function PlatformVersionCard({ item }: { item: { platform: string; time: string; caption: string } }) {
+  const [editing, setEditing] = useState(false);
+  const [caption, setCaption] = useState(item.caption);
+  useEffect(() => setCaption(item.caption), [item.caption]);
+  const label = item.platform === 'Instagram' ? 'Instagram Reels' : item.platform === 'YouTube' ? 'YouTube Shorts' : 'LinkedIn post';
+  return <article className="version-card"><div className="version-heading"><div><PlatformIcon platform={item.platform} /><strong>{label}</strong></div><span>{item.time}</span></div>{editing ? <><textarea className="caption-edit" aria-label={`${label} caption`} value={caption} onChange={e => setCaption(e.target.value)} /><Button variant="secondary" onClick={() => setEditing(false)}>Save</Button></> : <p>{caption}</p>}<button className="icon-button" aria-label={`Edit ${item.platform} caption`} onClick={() => setEditing(true)}><Icon name="edit" size={17} /></button></article>;
+}
+
+function Toast({ message, action, onAction, onDismiss }: { message: string; action?: string; onAction?: () => void; onDismiss?: () => void }) {
+  useEffect(() => { const timer = window.setTimeout(() => onDismiss?.(), 4000); return () => window.clearTimeout(timer); }, [message, onDismiss]);
+  return <div className="toast" role="status"><span className="toast-check"><Icon name="check" size={15} /></span><span>{message}</span>{action && <button onClick={onAction}>{action}</button>}</div>;
+}
+
+function SectionHeading({ title, action }: { title: string; action?: ReactNode }) {
+  return <div className="section-heading"><h2>{title}</h2>{action}</div>;
+}
+
+function EmptyUpload({ setScreen }: { setScreen: (s: Screen) => void }) {
+  return <section className="empty-upload"><span className="empty-icon"><Icon name="upload" size={28} /></span><h2>Upload your first long video</h2><p>Drop in a podcast, vlog, or talk. Spinoffly will find the moments your audience is most likely to care about.</p><Button onClick={() => setScreen('upload')}>Choose a video</Button><small>MP4 or MOV · up to 2 hours</small></section>;
+}
+
+function Dashboard({ setScreen, demoEmpty = false }: { setScreen: (s: Screen) => void; demoEmpty?: boolean }) {
+  if (demoEmpty) return <div><PageTitle title="Good morning, Arjun." /><EmptyUpload setScreen={setScreen} /></div>;
+  return <div>
+    <PageTitle title="Good morning, Arjun." description="Your content week is in motion." action={<Button onClick={() => setScreen('upload')} icon="upload">Upload video</Button>} />
+    <section className="summary-band"><div><p className="eyebrow">THIS WEEK</p><h2>Three clips are ready for your review.</h2></div><div className="summary-metrics"><div><strong>3</strong><span>Ready</span></div><div><strong>8</strong><span>Scheduled</span></div><div><strong>Tue · 7:30 pm</strong><span>Next post</span></div></div></section>
+    <SectionHeading title="Ready for review" action={<button className="text-link" onClick={() => setScreen('clips')}>View all <Icon name="arrow" size={15} /></button>} />
+    <div className="review-strip">{clipData.slice(0, 3).map((clip) => <button key={clip.id} className="mini-clip" onClick={() => setScreen('clips')}><VideoThumb duration={clip.duration} wide clip={clip.id} /><span className={`mini-score ${clip.score < 50 ? 'weak' : ''}`}>{clip.score} fit</span><strong>“{clip.title}”</strong><small>{clip.reason.split(' · ')[0]}</small></button>)}</div>
+    <SectionHeading title="Upcoming schedule" action={<button className="text-link" onClick={() => setScreen('publish')}>Open calendar <Icon name="arrow" size={15} /></button>} />
+    <div className="card schedule-list">{[
+      ['Instagram', 'Brands aapko kam pay kar rahe hain?', 'Today · 7:30 pm', 'Scheduled'],
+      ['YouTube', 'Why are brands underpaying you?', 'Tomorrow · 6:00 pm', 'Scheduled'],
+      ['LinkedIn', 'Most creators price by guesswork', 'Thu · 9:00 am', 'Draft'],
+      ['Instagram', '6 mahine invoice chase kiya', 'Fri · 7:30 pm', 'Scheduled'],
+      ['YouTube', 'The only 5 creator apps I pay for', 'Sat · 11:00 am', 'Draft'],
+    ].map(([p, title, time, status]) => <div className="schedule-row" key={title}><PlatformIcon platform={p!} /><div><strong>{title}</strong><small>{time}</small></div><Badge tone={status === 'Scheduled' ? 'blue' : 'neutral'}>{status}</Badge></div>)}</div>
+  </div>;
+}
+
+function Onboarding({ setScreen }: { setScreen: (s: Screen) => void }) {
+  const [step, setStep] = useState(1);
+  const [language, setLanguage] = useState('Hinglish');
+  const [tiktokConnected, setTiktokConnected] = useState(false);
+  const [toast, setToast] = useState('');
+  const platforms = [
+    ['YouTube', 'Find Shorts, publish them, and learn from retention.', true],
+    ['Instagram', 'Schedule Reels and compare what lands with your audience.', true],
+    ['TikTok', 'Publish native versions when TikTok is available in your region.', false],
+    ['LinkedIn', 'Turn strong moments into concise text-led posts.', true],
+  ] as const;
+  return <div className="onboarding">
+    <PageTitle eyebrow="WELCOME TO SPINOFFLY" title="Turn one video into a week of posts." description="Ranked for your audience, not for virality." />
+    <div className="stepper">{['Connect', 'Your voice', 'First upload'].map((label, i) => <button key={label} className={step === i + 1 ? 'active' : ''} onClick={() => setStep(i + 1)}><span>{i + 1}</span>{label}</button>)}</div>
+    {step === 1 && <><div className="connect-grid">{platforms.map(([p, note, connected]) => <article className="connect-card" key={p}><PlatformIcon platform={p} /><div><h3>{p}</h3><p>{note}</p></div>{connected || (p === 'TikTok' && tiktokConnected) ? <Badge tone="blue"><Icon name="check" size={14} /> Connected</Badge> : <Button variant="secondary" onClick={() => { setTiktokConnected(true); setToast('TikTok connected'); }}>Connect</Button>}</article>)}</div><p className="approval-note"><Icon name="check" size={16} /> Spinoffly never posts without your approval.</p><div className="form-footer"><span /><Button onClick={() => setStep(2)}>Continue to your voice <Icon name="arrow" size={16} /></Button></div></>}
+    {step === 2 && <div className="card onboarding-form"><p className="eyebrow">YOUR DEFAULT CAPTION LANGUAGE</p><h2>How do you naturally speak to your audience?</h2><LanguagePills selected={language} onSelect={setLanguage} includeOther /><label className="field-label" htmlFor="past-captions">Paste 3 past captions or links</label><textarea id="past-captions" placeholder={'Ek honest baat about brand deals…\nhttps://instagram.com/reel/your-post\nPricing ka simple formula jo actually kaam karta hai…'} /><p className="helper">Spinoffly uses these to learn your rhythm, vocabulary, and how much Hinglish you use.</p><div className="form-footer"><Button variant="secondary" onClick={() => setStep(1)}>Back</Button><Button onClick={() => setScreen('dashboard')}>Save voice & continue</Button></div></div>}
+    {step === 3 && <EmptyUpload setScreen={setScreen} />}
+    {toast && <Toast message={toast} onDismiss={() => setToast('')} />}
+  </div>;
+}
+
+function Processing({ onComplete }: { onComplete: () => void }) {
+  const steps = ['Transcribing', 'Finding moments', 'Ranking for your audience', 'Writing captions'];
+  const [active, setActive] = useState(0);
+  useEffect(() => {
+    const interval = window.setInterval(() => setActive(value => Math.min(value + 1, 3)), 1000);
+    const finish = window.setTimeout(onComplete, 4200);
+    return () => { window.clearInterval(interval); window.clearTimeout(finish); };
+  }, [onComplete]);
+  return <section className="card processing" aria-live="polite"><div className="processing-visual"><Icon name="spark" size={30} /><div className="wave">{Array.from({ length: 22 }).map((_, i) => <span key={i} />)}</div></div><p className="eyebrow">PROCESSING EPISODE 42</p><h2>{steps[active]}</h2><p>Just a few seconds. You can leave this page.</p><div className="progress-track"><span className={`progress-${active + 1}`} /></div><div className="process-steps">{steps.map((s, i) => <div className={i < active ? 'done' : i === active ? 'active' : ''} key={s}><span>{i < active ? <Icon name="check" size={14} /> : i + 1}</span>{s}</div>)}</div></section>;
+}
+
+function Upload({ setScreen, notify }: { setScreen: (screen: Screen) => void; notify: (message: string) => void }) {
+  const [language, setLanguage] = useState('Hinglish');
+  const [clips, setClips] = useState('Auto');
+  const [processing, setProcessing] = useState(false);
+  const complete = () => { notify('9 clips found'); setScreen('clips'); };
+  return <div><PageTitle eyebrow="NEW PROJECT" title="Upload a long video" description="Spinoffly will transcribe, find moments, and rank them using your audience signals." />
+    {!processing ? <><section className="upload-zone"><span className="empty-icon"><Icon name="upload" size={28} /></span><h2>Drop your video here</h2><p>MP4, MOV · up to 2 hours · 10 GB max</p><Button variant="secondary">Choose from computer</Button></section>
+      <section className="card upload-options"><div className="option-row"><div><strong>Target platforms</strong><small>Choose where these clips will go</small></div><div className="check-group">{['YouTube', 'Instagram', 'TikTok', 'LinkedIn'].map((p, i) => <label key={p}><input type="checkbox" defaultChecked={i !== 2} /><PlatformIcon platform={p} />{p}</label>)}</div></div><div className="option-row"><div><strong>Caption language</strong><small>You can change this per platform later</small></div><LanguagePills selected={language} onSelect={setLanguage} /></div><div className="option-row"><div><strong>Number of clips</strong><small>Spinoffly only suggests moments worth posting</small></div><div className="pill-group">{['5', '10', 'Auto'].map(n => <button className={clips === n ? 'selected' : ''} onClick={() => setClips(n)} key={n}>{n}</button>)}</div></div><div className="upload-submit"><Button onClick={() => setProcessing(true)}>Find my best clips</Button></div></section></>
+      : <Processing onComplete={complete} />}
+  </div>;
+}
+
+function Skeleton({ type }: { type: 'clips' | 'debrief' }) {
+  return <div className="skeleton-page" aria-busy="true"><div className="skeleton sk-eyebrow" /><div className="skeleton sk-title" /><div className={type === 'clips' ? 'picker-layout' : 'stats-grid'}>{Array.from({ length: type === 'clips' ? 5 : 4 }).map((_, i) => <div className="skeleton-card" key={i}><div className="skeleton sk-block" /><div><div className="skeleton sk-line wide" /><div className="skeleton sk-line" /><div className="skeleton sk-line short" /></div></div>)}</div></div>;
+}
+
+function ClipPicker({ setScreen, demoLoading = false }: { setScreen: (s: Screen) => void; demoLoading?: boolean }) {
+  const [selected, setSelected] = useState(1);
+  const [approved, setApproved] = useState<number[]>([]);
+  const [skipped, setSkipped] = useState<number[]>([]);
+  const [language, setLanguage] = useState('Hinglish');
+  const [toast, setToast] = useState('');
+  const [expanded, setExpanded] = useState(false);
+  const approve = (id: number) => { setApproved(v => [...new Set([...v, id])]); setToast('Clip approved and added to your schedule'); };
+  const skip = (id: number) => { setSkipped(v => [...v, id]); setToast('Clip skipped'); };
+  const undo = () => { setSkipped(v => v.slice(0, -1)); setToast('Skip undone'); };
+  if (demoLoading) return <Skeleton type="clips" />;
+  const captions = languageCaptions[language] ?? languageCaptions.Hinglish!;
+  return <div>
+    <PageTitle eyebrow="EPISODE 42 · 48 MIN PODCAST · UPLOADED TODAY" title={<>9 clips found. Ranked for your audience, not for “virality”.</>} action={<Badge tone="blue"><Icon name="spark" size={14} /> Uses this week&apos;s Debrief rules</Badge>} />
+    <div className="picker-layout"><section className="clip-list">{clipData.slice(0, expanded ? 9 : 3).map(clip => skipped.includes(clip.id) ? <div className="skipped-row" key={clip.id}><span>“{clip.title}” skipped</span><button onClick={() => { setSkipped(v => v.filter(x => x !== clip.id)); setToast('Clip restored'); }}>Undo</button></div> : <ClipCard key={clip.id} clip={clip} selected={selected === clip.id} approved={approved.includes(clip.id)} onSelect={() => setSelected(clip.id)} onApprove={() => approve(clip.id)} onSkip={() => skip(clip.id)} onTrim={() => setScreen('editor')} />)}{!expanded && <button className="more-clips" onClick={() => setExpanded(true)}>+ 6 more clips below 40 fit <Icon name="chevron" size={16} /></button>}</section>
+      <aside className="versions-panel"><div className="panel-top"><div><p className="eyebrow">SELECTED CLIP</p><h2>One clip, three native versions</h2></div><LanguagePills selected={language} onSelect={setLanguage} /></div><div className="versions-list">{platformTimes.map((item, index) => <PlatformVersionCard key={`${item.platform}-${language}`} item={{ ...item, caption: captions[index] ?? '' }} />)}</div><Button variant="dark" className="full-button" onClick={() => setToast('All 3 posts scheduled')}>Schedule all 3 <Icon name="arrow" size={17} /></Button><p className="panel-helper"><Icon name="clock" size={15} /> Posting times come from when your own audience is active.</p></aside></div>
+    {toast && <Toast message={toast} action={toast === 'Clip skipped' ? 'Undo' : undefined} onAction={undo} onDismiss={() => setToast('')} />}
+  </div>;
+}
+
+function ClipEditor({ setScreen }: { setScreen: (s: Screen) => void }) {
+  const [tab, setTab] = useState('Captions');
+  const [style, setStyle] = useState('Bold');
+  const [hook, setHook] = useState(0);
+  const [follow, setFollow] = useState(true);
+  const [language, setLanguage] = useState('Hinglish');
+  const [trimStart, setTrimStart] = useState(4);
+  const [trimEnd, setTrimEnd] = useState(38);
+  const editorCaptions: Record<string, string> = {
+    English: 'ARE BRANDS UNDERPAYING YOU?',
+    Hinglish: 'BRANDS AAPKO KAM PAY KAR RAHE HAIN?',
+    'हिन्दी': 'क्या ब्रांड आपको कम पैसे दे रहे हैं?',
+    Tamil: 'பிராண்டுகள் குறைவாக தருகிறார்களா?',
+  };
+  return <div><PageTitle eyebrow="EDIT CLIP · 1 OF 9" title="Kya aapko pata hai brands kitna pay karte hain?" action={<Button variant="secondary" onClick={() => setScreen('clips')}>Back to Clip Picker</Button>} />
+    <div className="editor-layout"><section className="preview-area"><div className="phone-preview clip-1"><img src="/images/creator-1.webp" alt="" width={480} height={860} decoding="async" /><span className="phone-shade" /><div className={`caption-overlay ${style.toLowerCase()}`}>{editorCaptions[language]}</div><button className="preview-play" aria-label="Play preview"><Icon name="play" size={24} /></button><span className="preview-time">00:{String(trimStart).padStart(2, '0')} – 00:{String(trimEnd).padStart(2, '0')}</span></div><div className="timeline"><div className="timeline-film">{Array.from({ length: 12 }).map((_, i) => <span key={i} />)}</div><div className="trim-range"><input aria-label="Trim start" type="range" min="0" max="40" value={trimStart} onChange={e => setTrimStart(Math.min(Number(e.target.value), trimEnd - 2))} /><input aria-label="Trim end" type="range" min="2" max="42" value={trimEnd} onChange={e => setTrimEnd(Math.max(Number(e.target.value), trimStart + 2))} /></div><div className="transcript"><span>Kya aapko pata hai</span> <mark>brands kitna pay karte hain?</mark> Maine jab exact rate calculate kiya…</div></div></section>
+      <aside className="editor-panel"><div className="tabs" role="tablist">{['Captions', 'Hook', 'Crop'].map(t => <button role="tab" aria-selected={tab === t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)} key={t}>{t}</button>)}</div>{tab === 'Captions' && <><p className="field-label">STYLE</p><div className="style-options">{['Bold', 'Minimal', 'Boxed'].map(s => <button className={style === s ? 'active' : ''} onClick={() => setStyle(s)} key={s}><span className={`caption-demo ${s.toLowerCase()}`}>Aa</span>{s}</button>)}</div><p className="field-label">LANGUAGE</p><LanguagePills selected={language} onSelect={setLanguage} /></>}{tab === 'Hook' && <><p className="field-label">CHOOSE AN OPENING HOOK</p><div className="radio-cards">{['Brands aapko kam pay kar rahe hain?', 'The rate math no creator teaches you', 'I tripled my brand rate with one formula'].map((h, i) => <button className={hook === i ? 'active' : ''} onClick={() => setHook(i)} key={h}><span className="radio" />{h}</button>)}<button className={hook === 3 ? 'active' : ''} onClick={() => setHook(3)}><span className="radio" />Write my own</button></div></>}{tab === 'Crop' && <div className="toggle-row"><div><strong>Auto-follow speaker</strong><p>Keep the active speaker centred in 9:16.</p></div><button className={`switch ${follow ? 'on' : ''}`} role="switch" aria-checked={follow} onClick={() => setFollow(!follow)} aria-label="Toggle auto-follow speaker"><span /></button></div>}<div className="editor-save"><Button className="full-button" onClick={() => setScreen('clips')}>Save changes</Button></div></aside></div>
+  </div>;
+}
+
+const calendarPosts = [
+  { day: 0, platform: 'Instagram', time: '7:30 pm', title: 'Rates 3×', status: 'Posted' },
+  { day: 1, platform: 'YouTube', time: '6:00 pm', title: 'Brand rate math', status: 'Scheduled' },
+  { day: 2, platform: 'LinkedIn', time: '9:00 am', title: 'Price by guesswork', status: 'Draft' },
+  { day: 3, platform: 'Instagram', time: '7:30 pm', title: 'Invoice story', status: 'Scheduled' },
+  { day: 4, platform: 'YouTube', time: '6:00 pm', title: 'Client red flags', status: 'Scheduled' },
+  { day: 5, platform: 'Instagram', time: '11:00 am', title: 'Creator setup', status: 'Failed' },
+];
+
+const statusTone = (s: string) => (s === 'Failed' ? 'orange' : s === 'Scheduled' ? 'blue' : s === 'Posted' ? 'dark' : 'neutral');
+
+function Publish({ setScreen, demoEmpty = false }: { setScreen: (screen: Screen) => void; demoEmpty?: boolean }) {
+  const [view, setView] = useState('Calendar');
+  const [selected, setSelected] = useState<typeof calendarPosts[number] | null>(null);
+  const [toast, setToast] = useState('');
+  const [week, setWeek] = useState(1);
+  const [connected, setConnected] = useState(false);
+  const weeks = ['November 30–December 6, 2026', 'December 7–13, 2026', 'December 14–20, 2026'];
+  if (demoEmpty) return <div><PageTitle title="Publish" /><section className="empty-upload"><span className="empty-icon"><Icon name="calendar" size={28} /></span><h2>Your calendar is wide open</h2><p>Approve a clip and Spinoffly will suggest the best time to publish it.</p><Button onClick={() => setScreen('clips')}>Open Clip Picker</Button></section></div>;
+  return <div><PageTitle eyebrow="7–13 DECEMBER 2026" title="Publish" description="Eight posts across three platforms this week." action={<div className="segmented">{['Calendar', 'List'].map(v => <button key={v} className={view === v ? 'active' : ''} aria-pressed={view === v} onClick={() => setView(v)}>{v}</button>)}</div>} />
+    {!connected && <div className="disconnect-banner"><PlatformIcon platform="Instagram" /><div><strong>Reconnect Instagram to keep your scheduled posts going</strong><span>Your access expires in 3 days.</span></div><Button variant="secondary" onClick={() => { setConnected(true); setToast('Instagram connected'); }}>Reconnect</Button><button className="icon-button" aria-label="Dismiss" onClick={() => setConnected(true)}><Icon name="close" size={17} /></button></div>}
+    {view === 'Calendar' ? <section className="calendar-card"><div className="calendar-toolbar"><Button variant="secondary" onClick={() => setWeek(1)}>Today</Button><div><button className="icon-button" aria-label="Previous week" onClick={() => setWeek(value => Math.max(0, value - 1))}><Icon name="chevron" size={17} /></button><h2>{weeks[week]}</h2><button className="icon-button next" aria-label="Next week" onClick={() => setWeek(value => Math.min(2, value + 1))}><Icon name="chevron" size={17} /></button></div><span>India Standard Time</span></div><div className="calendar-scroll"><div className="calendar-grid">{['Mon 7', 'Tue 8', 'Wed 9', 'Thu 10', 'Fri 11', 'Sat 12', 'Sun 13'].map((d, day) => <div className="calendar-day" key={d}><div className={day === 1 ? 'today' : ''}>{d.split(' ')[0]}<strong>{d.split(' ')[1]}</strong></div><div className="day-body">{calendarPosts.filter(p => p.day === day).map(post => <button className="calendar-post" key={post.title} onClick={() => setSelected(post)}><div><PlatformIcon platform={post.platform} /><span>{post.time}</span></div><strong>{post.title}</strong><Badge tone={statusTone(post.status)}>{post.status}</Badge></button>)}</div></div>)}</div></div></section>
+      : <section className="card post-list">{calendarPosts.map(post => <button key={post.title} onClick={() => setSelected(post)}><PlatformIcon platform={post.platform} /><div><strong>{post.title}</strong><small>{['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][post.day]} · {post.time}</small></div><Badge tone={statusTone(post.status)}>{post.status}</Badge><Icon name="chevron" size={17} /></button>)}</section>}
+    {selected && <><div className="drawer-scrim" onClick={() => setSelected(null)} /><aside className="post-drawer" role="dialog" aria-modal="true" aria-label={selected.title}><div className="drawer-header"><div><p className="eyebrow">SCHEDULED POST</p><h2>{selected.title}</h2></div><button className="icon-button" aria-label="Close" onClick={() => setSelected(null)}><Icon name="close" /></button></div><VideoThumb wide duration="0:42" clip={2} /><div className="drawer-section"><p className="field-label">PLATFORM</p><div className="platform-line"><PlatformIcon platform={selected.platform} /><strong>{selected.platform}</strong></div></div><div className="drawer-section"><p className="field-label">CAPTION</p><textarea aria-label="Caption" defaultValue="Brands aapko kam pay kar rahe hain? Maine rates 3× kaise kiye, 40 sec mein." /></div><div className="drawer-section"><p className="field-label">DATE & TIME</p><div className="date-fields"><input aria-label="Date" defaultValue="08 Dec 2026" /><input aria-label="Time" defaultValue={selected.time} /></div></div><div className="drawer-actions"><Button onClick={() => { setToast('Post rescheduled'); setSelected(null); }}>Reschedule</Button><Button variant="secondary">Post now</Button><Button variant="danger" icon="trash">Delete</Button></div></aside></>}
+    {toast && <Toast message={toast} onDismiss={() => setToast('')} />}</div>;
+}
+
+function InsightCard({ tag, tone, title, children, onOpen }: { tag: string; tone: 'blue' | 'orange'; title: string; children: ReactNode; onOpen: () => void }) {
+  return <article className="insight-card"><Badge tone={tone}>{tag}</Badge><h3>{title}</h3><p>{children}</p><button className="text-link" onClick={onOpen}>See the clips <Icon name="arrow" size={15} /></button></article>;
+}
+
+function Debrief({ setScreen, demoState = 'full' }: { setScreen: (s: Screen) => void; demoState?: 'full' | 'empty' | 'loading' }) {
+  const [rulesOpen, setRulesOpen] = useState(false);
+  if (demoState === 'loading') return <Skeleton type="debrief" />;
+  if (demoState === 'empty') return <div><PageTitle title="Weekly debrief" /><section className="empty-upload"><span className="empty-icon"><Icon name="chart" size={28} /></span><h2>Your first debrief is taking shape</h2><p>Post a few clips and your first debrief arrives next Monday.</p><Button onClick={() => setScreen('clips')}>Review your clips</Button></section></div>;
+  return <div><PageTitle eyebrow={<>WEEKLY DEBRIEF · 7–13 DEC <span className="best-week">Best week this month</span></>} title={<><span className="headline-highlight">Question hooks won</span> this week. Spinoffly is picking more of them.</>} action={<Badge tone="orange">Coming soon after launch</Badge>} />
+    <div className="stats-grid"><StatTile label="CLIPS POSTED" value="14" sub="from 2 long videos" /><StatTile label="TOTAL SHORT-FORM VIEWS" value="212K" sub="+38% vs last week" positive /><StatTile label="BEST PLATFORM" value="Reels" sub="54% of all views" /><StatTile label="PICKER ACCURACY" value="71%" sub="of approvals beat median" /></div>
+    <SectionHeading title="What worked, and why" /><div className="insight-grid"><InsightCard onOpen={() => setScreen('clips')} tag="HOOK" tone="blue" title="Opening on a question kept 2.1× more viewers past 3 seconds">Direct questions gave viewers a reason to stay. Spinoffly will prioritise questions already appearing in your comments.</InsightCard><InsightCard onOpen={() => setScreen('clips')} tag="LANGUAGE" tone="orange" title="Hinglish captions beat English on Reels, not on Shorts">Keep Hinglish for Reels. Your Shorts audience retained 18% longer with clean English captions.</InsightCard><InsightCard onOpen={() => setScreen('clips')} tag="TOPIC" tone="blue" title="Anything about pricing outperformed everything else">Brand-rate and invoice clips earned 3.4× more saves than your weekly baseline.</InsightCard></div>
+    <SectionHeading title="Same clip, different platforms" /><section className="table-card"><div className="table-intro"><p>Views in the first 72 hours</p><Badge>Winner shown in bold</Badge></div><div className="table-scroll"><table><thead><tr><th>Clip</th><th>YouTube Shorts</th><th>Instagram Reels</th><th>TikTok</th><th>Spinoffly&apos;s read</th></tr></thead><tbody><tr><td>Why I raised my rates 3×</td><td>18.4K</td><td><strong>41.2K</strong></td><td>9.7K</td><td>Question hook + Hinglish captions</td></tr><tr><td>The client who never paid</td><td><strong>22.9K</strong></td><td>6.1K</td><td>11.3K</td><td>Story clips do better on Shorts</td></tr><tr><td>My 4-tool setup</td><td>3.2K</td><td>2.8K</td><td>2.1K</td><td className="orange-text">Flat everywhere: Spinoffly will rank list-style clips lower</td></tr></tbody></table></div></section>
+    <section className="dark-cta"><div><p className="eyebrow">NEXT WEEK&apos;S PICKER</p><h2>What changes in your Clip Picker next week</h2><p>Prioritise question hooks and pricing topics. Prefer Hinglish on Reels, English on Shorts. Rank list-style clips lower.</p></div><div><Button variant="light" onClick={() => setScreen('clips')}>Apply and open Clip Picker</Button><Button variant="dark" onClick={() => setRulesOpen(true)}>Review changes</Button></div></section>
+    {rulesOpen && <><button className="modal-scrim" aria-label="Close picker rules" onClick={() => setRulesOpen(false)} /><section className="rules-modal" role="dialog" aria-modal="true" aria-labelledby="rules-title"><div className="drawer-header"><div><p className="eyebrow">NEXT WEEK</p><h2 id="rules-title">Picker rules</h2></div><button className="icon-button" aria-label="Close" onClick={() => setRulesOpen(false)}><Icon name="close" /></button></div><ul><li><Icon name="check" size={17} /> Prioritise question hooks from audience comments</li><li><Icon name="check" size={17} /> Rank pricing and brand-deal topics higher</li><li><Icon name="check" size={17} /> Use Hinglish for Reels and English for Shorts</li><li><Icon name="arrow" size={17} /> Rank list-style clips lower</li></ul><Button className="full-button" onClick={() => { setRulesOpen(false); setScreen('clips'); }}>Apply changes</Button></section></>}
+  </div>;
+}
+
+function Ideas({ setScreen }: { setScreen: (screen: Screen) => void }) {
+  const items = [
+    ['How much should I charge a brand for one Reel?', '47', 'Brand deal pricing'],
+    ['How do you follow up on an unpaid invoice?', '31', 'Freelance payments'],
+    ['Which camera is enough for a new creator?', '22', 'Beginner creator setup'],
+    ['Do Indian brands pay extra for usage rights?', '18', 'Usage rights'],
+  ];
+  return <div><PageTitle eyebrow="AUDIENCE SIGNALS" title="Ideas your audience already asked for" description="Pulled from the comments on your connected channels." />
+    <div className="ideas-layout"><section><SectionHeading title="Asked in your comments" /><div className="card idea-list">{items.map(([q, count, topic]) => <article key={q}><div className="question-count"><strong>{count}</strong><span>times asked</span></div><div><Badge tone="blue">{topic}</Badge><h3>{q}</h3></div><Button variant="secondary" onClick={() => setScreen('upload')}>Plan a video</Button></article>)}</div></section><aside className="card patterns"><p className="eyebrow">YOUR WINNING PATTERNS</p><h2>Build around what already works</h2><div className="pattern-chips"><span>Question hooks</span><span>Pricing</span><span>Story clips</span><span>Hinglish on Reels</span></div><p>These patterns come from your last 30 posts—not generic creator benchmarks.</p></aside></div>
+  </div>;
+}
+
+function Settings({ openDemo }: { openDemo: (screen: Screen, state: string) => void }) {
+  const [language, setLanguage] = useState('Hinglish');
+  const [connected, setConnected] = useState<string[]>([]);
+  const [toast, setToast] = useState('');
+  return <div><PageTitle title="Settings & billing" description="Manage your accounts, defaults, and plan." />
+    <SectionHeading title="Connected accounts" /><section className="card account-list">{['YouTube', 'Instagram', 'LinkedIn', 'TikTok'].map((p, i) => <div key={p}><PlatformIcon platform={p} /><div><strong>{p}</strong><small>{i === 3 && !connected.includes(p) ? 'Not connected' : '@arjunbuilds · Connected'}</small></div>{connected.includes(p) ? <Badge tone="blue"><Icon name="check" size={14} /> Connected</Badge> : <Button variant="secondary" onClick={() => { setConnected(value => [...value, p]); setToast(`${p} connected`); }}>{i === 3 ? 'Connect' : 'Reconnect'}</Button>}</div>)}</section>
+    <SectionHeading title="Voice & language" /><section className="card settings-section"><div><strong>Default caption language</strong><p>Spinoffly can still suggest a different language when your results support it.</p></div><LanguagePills selected={language} onSelect={setLanguage} /></section>
+    <SectionHeading title="Choose your plan" /><div className="plans">{([
+      ['Creator', '₹999', '1 creator · 4 platforms', true],
+      ['Pro', '₹2,499', '3 creators · advanced debriefs', false],
+      ['Agency', '₹6,999', '10 creators · team approvals', false],
+    ] as const).map(([name, price, desc, popular]) => <article className={`plan-card ${popular ? 'popular' : ''}`} key={name}>{popular && <span className="popular-badge">MOST POPULAR</span>}<h3>{name}</h3><p className="plan-price">{price}<span>/mo</span></p><p>{desc}</p><div className="plan-rule"><Icon name="check" size={16} /> No credits. No per-minute billing.</div><Button variant={popular ? 'primary' : 'secondary'}>{popular ? 'Current plan' : 'Choose plan'}</Button></article>)}</div>
+    <SectionHeading title="Danger zone" /><section className="card danger-zone"><div><strong>Delete account</strong><p>Permanently remove your projects, clips, and connected accounts.</p></div><Button variant="danger">Delete account</Button></section>
+    <SectionHeading title="Demo states" /><details className="demo-menu"><summary>Demo states</summary><div><button onClick={() => openDemo('dashboard', 'empty')}>Preview new-user empty state</button><button onClick={() => openDemo('clips', 'loading')}>Preview loading skeleton · Clip Picker</button><button onClick={() => openDemo('publish', 'empty')}>Preview empty state · Publish</button><button onClick={() => openDemo('debrief', 'loading')}>Preview loading skeleton · Debrief</button><button onClick={() => openDemo('debrief', 'empty')}>Preview empty state · Debrief</button></div></details>
+    {toast && <Toast message={toast} onDismiss={() => setToast('')} />}
+  </div>;
+}
+
+export default function SpinofflyApp() {
+  const [screen, setScreen] = useState<Screen>('onboarding');
+  const [globalToast, setGlobalToast] = useState('');
+  const [demoState, setDemoState] = useState('');
+  const navigate = (destination: Screen) => { setDemoState(''); setScreen(destination); };
+  const openDemo = (destination: Screen, state: string) => { setDemoState(state); setScreen(destination); };
+  const content: Record<Screen, ReactNode> = {
+    dashboard: <Dashboard setScreen={navigate} demoEmpty={demoState === 'empty'} />,
+    onboarding: <Onboarding setScreen={navigate} />,
+    upload: <Upload setScreen={navigate} notify={setGlobalToast} />,
+    clips: <ClipPicker setScreen={navigate} demoLoading={demoState === 'loading'} />,
+    editor: <ClipEditor setScreen={navigate} />,
+    publish: <Publish setScreen={navigate} demoEmpty={demoState === 'empty'} />,
+    debrief: <Debrief setScreen={navigate} demoState={demoState === 'loading' ? 'loading' : demoState === 'empty' ? 'empty' : 'full'} />,
+    ideas: <Ideas setScreen={navigate} />,
+    settings: <Settings openDemo={openDemo} />,
+  };
+  return <div className="app-shell"><Sidebar screen={screen} setScreen={navigate} /><main className="main-content"><div className="content-wrap">{content[screen]}</div></main>{globalToast && <Toast message={globalToast} onDismiss={() => setGlobalToast('')} />}</div>;
+}

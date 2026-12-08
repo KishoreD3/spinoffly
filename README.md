@@ -1,0 +1,65 @@
+# Spinoffly
+
+AI producer for creators: upload one long video, get short clips ranked for *your* audience, with platform-native captions in English, Hinglish, Hindi and Tamil, scheduled to YouTube Shorts, Instagram Reels, LinkedIn and TikTok.
+
+## Layout
+
+```
+apps/web        Next.js 15 app (all product screens)
+apps/api        Hono API on Node 22: uploads, videos, clips, feedback, job queue
+workers/media   Python worker: FFmpeg probe, audio extraction, 480p previews (more steps per phase)
+packages/db     Postgres schema (SQL migrations + Drizzle mirror) and migration runner
+packages/shared Zod request schemas, shared types and limits
+infra/          docker-compose for local Postgres, Redis and MinIO (S3-compatible storage)
+```
+
+## Run it locally
+
+Needs Node 22, pnpm 9, Python 3.12, FFmpeg and Docker.
+
+```bash
+cp .env.example .env
+docker compose -f infra/docker-compose.yml up -d
+pnpm install
+pnpm --filter @spinoffly/shared --filter @spinoffly/db build
+DATABASE_URL=postgres://spinoffly:spinoffly@localhost:5432/spinoffly pnpm db:migrate
+
+# API + web
+pnpm dev
+
+# Worker (separate terminal)
+cd workers/media && python -m venv .venv && . .venv/bin/activate && pip install -e ".[dev]"
+set -a && . ../../.env && set +a && spinoffly-worker
+```
+
+Web: http://localhost:3000 · API: http://localhost:8787/health
+
+For local API calls without sign-in, create a workspace row and put its id in `DEV_WORKSPACE_ID` (never set in production).
+
+## Tests
+
+```bash
+pnpm typecheck && pnpm test && pnpm build          # TypeScript
+cd workers/media && DATABASE_URL=... pytest -q      # worker, incl. a full pipeline run against Postgres
+```
+
+## How a video flows
+
+1. Browser asks `POST /v1/uploads` → gets presigned part URLs, uploads 16 MB parts (4 in parallel) straight to storage.
+2. `POST /v1/videos/:id/complete` → finishes the upload and queues `video.probe`, `video.extract_audio`, `video.make_preview`.
+3. A Postgres trigger `NOTIFY`s idle workers, which claim jobs with `FOR UPDATE SKIP LOCKED`. Failures retry 3 times with backoff; stale locks are recovered.
+4. When every job for a video succeeds, the video becomes `ready`.
+
+FFmpeg reads the source from a presigned URL, so workers never download whole files.
+
+## Phases
+
+| Phase | Scope | Status |
+| --- | --- | --- |
+| 1 | Foundation: monorepo, schema, API, upload pipeline, worker, all screens | Done |
+| 2 | Transcription (Sarvam), candidate finding and ranking (Claude), screens wired to the API | Next |
+| 3 | Clip editor, captions in 4 languages, face-tracked 9:16 render | |
+| 4 | Publishing via posting service, calendar, scheduler | |
+| 5 | Sign-in (Better Auth), Razorpay billing, usage limits, beta | |
+
+Architecture and tech stack decisions: see the "Spinoffly — Architecture & Tech Stack" doc.
