@@ -21,6 +21,10 @@ class Config:
     anthropic_api_key: str | None
     find_model: str
     caption_model: str
+    ayrshare_api_key: str | None = None
+    secrets_key: str | None = None
+    media_public_base_url: str | None = None
+    ayrshare_base_url: str | None = None
 
     @staticmethod
     def from_env() -> "Config":
@@ -45,4 +49,8 @@ class Config:
             anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY") or None,
             find_model=os.environ.get("CLIP_FIND_MODEL", "claude-sonnet-5-5"),
             caption_model=os.environ.get("CAPTION_MODEL", "claude-sonnet-5-5"),
+            ayrshare_api_key=os.environ.get("AYRSHARE_API_KEY") or None,
+            secrets_key=os.environ.get("SECRETS_KEY") or None,
+            media_public_base_url=os.environ.get("MEDIA_PUBLIC_BASE_URL") or None,
+            ayrshare_base_url=os.environ.get("AYRSHARE_BASE_URL") or None,
         )

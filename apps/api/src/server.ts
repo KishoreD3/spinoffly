@@ -2,6 +2,8 @@ import { serve } from '@hono/node-server';
 import { createDb } from '@spinoffly/db';
 import { createApp } from './app.js';
 import { loadEnv } from './env.js';
+import { createAyrshare } from './posting.js';
+import { createSecrets } from './secrets.js';
 import { createStorage } from './storage.js';
 
 const env = loadEnv();
@@ -11,7 +13,14 @@ const app = createApp({
   storage: createStorage(env),
   webOrigin: env.WEB_ORIGIN,
   devWorkspaceId: env.DEV_WORKSPACE_ID,
+  posting:
+    env.AYRSHARE_API_KEY && env.SECRETS_KEY
+      ? { service: createAyrshare(env.AYRSHARE_API_KEY, fetch, env.AYRSHARE_BASE_URL), secrets: createSecrets(env.SECRETS_KEY) }
+      : null,
 });
+if (!env.AYRSHARE_API_KEY) {
+  console.log(JSON.stringify({ level: 'warn', message: 'AYRSHARE_API_KEY not set: posts can be scheduled but accounts cannot be linked' }));
+}
 
 const server = serve({ fetch: app.fetch, port: env.API_PORT }, (info) => {
   console.log(JSON.stringify({ level: 'info', message: `api listening on :${info.port}` }));

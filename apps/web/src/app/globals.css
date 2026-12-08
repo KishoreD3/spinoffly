@@ -312,7 +312,7 @@ textarea { width: 100%; min-height: 130px; padding: 14px; resize: vertical; line
 .calendar-card { overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius); background: white; }
 .calendar-toolbar { min-height: 70px; padding: 0 17px; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; }
 .calendar-toolbar > div { display: flex; align-items: center; }
-.calendar-toolbar .next { transform: rotate(180deg); }
+.calendar-toolbar > div > .icon-button:first-child { transform: rotate(180deg); }
 .calendar-toolbar > span { justify-self: end; color: var(--muted); font-size: 12px; }
 .calendar-grid { min-width: 840px; display: grid; grid-template-columns: repeat(7, 1fr); }
 .calendar-day { min-height: 530px; border-right: 1px solid var(--line); }
@@ -762,3 +762,24 @@ td:last-child { color: var(--secondary); font-size: 12px; }
 .caption-overlay.live { bottom: 24%; font-size: 17px; letter-spacing: .01em; text-transform: uppercase; text-shadow: 0 2px 0 #000, 0 0 8px rgba(0, 0, 0, .85); }
 .caption-overlay.live.minimal { text-transform: none; }
 .caption-overlay.live.boxed { left: 50%; right: auto; transform: translateX(-50%); padding: 6px 10px; border-radius: 4px; }
+/* Phase 4: schedule sheet, post drawer, accounts */
+.schedule-rows { margin: 8px 0 14px; display: grid; gap: 8px; }
+.schedule-pick { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); display: grid; gap: 9px; opacity: .72; }
+.schedule-pick.on { opacity: 1; border-color: var(--line-dark); }
+.schedule-pick label { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.schedule-pick label > input { width: 18px; height: 18px; accent-color: var(--blue); }
+.schedule-pick label strong, .schedule-pick label small { display: block; }
+.schedule-pick label small { margin-top: 2px; color: var(--muted); font-size: 12px; }
+.schedule-pick input[type='datetime-local'], .date-input { width: 100%; height: 42px; padding: 0 11px; border: 1px solid var(--line-dark); border-radius: 8px; background: var(--bg); color: var(--ink); font: inherit; }
+.schedule-sheet .full-button { margin-top: 12px; }
+.post-drawer .platform-line .badge { margin-left: auto; }
+.post-drawer .render-status.warn { margin: 6px 0 12px; }
+.drawer-actions .full-button { grid-column: 1 / -1; text-align: center; }
+.drawer-actions .panel-helper { grid-column: 1 / -1; }
+.btn.is-disabled { opacity: .5; pointer-events: none; }
+.account-note { padding: 14px 0 4px; }
+.account-list small a { color: var(--blue); }
+/* Form fields follow the theme (they were white on the dark theme). */
+:root { color-scheme: dark; }
+textarea, input { background: var(--bg); color: var(--ink); }
+textarea[readonly] { color: var(--secondary); }

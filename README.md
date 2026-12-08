@@ -50,7 +50,10 @@ cd workers/media && DATABASE_URL=... pytest -q      # worker, incl. a full pipel
 3. `video.extract_audio` → `video.transcribe` (Sarvam batch job, ~10-minute chunks in parallel, word timestamps) → `video.find_clips` (Claude proposes 15–30 moments; the ranker snaps them to sentences, adjusts scores from the creator's own approve/skip history, keeps the best 9 that don't overlap, and makes 9:16 thumbnails) → `clip.write_versions` (hook + caption per platform in the creator's language).
 4. Each step queues the next in the same transaction as it finishes. A Postgres trigger `NOTIFY`s idle workers, which claim jobs with `FOR UPDATE SKIP LOCKED`. Failures retry 3 times with backoff; stale locks are recovered.
 5. Approving a clip, or saving it in the editor, queues `clip.render`: faces are sampled at 2 fps and smoothed into steady shots, the 9:16 crop follows the speaker, captions are burned in with libass (bold, minimal or boxed; the spoken word highlighted; Noto fonts for Latin, Devanagari and Tamil), the hook shows for 3 s, audio is normalised to -14 LUFS, and a 1080×1920 MP4 lands in `renders/`.
-6. Another language is written only when the creator taps it (`GET /v1/clips/:id/versions?language=tamil` queues it once; the UI polls).
+6. Scheduling a clip (Clip Picker → Schedule this clip) creates one post per platform and one `post.publish` job that runs at the post's time. The worker waits for the clip's final render if needed, marks the post `publishing` before calling Ayrshare (so a crash can never post twice), and stores the post ID and link. Rejected posts fail with the platform's reason; outages retry. Rescheduling moves the job; deleting removes both. TikTok uses the Instagram caption.
+7. Another language is written only when the creator taps it (`GET /v1/clips/:id/versions?language=tamil` queues it once; the UI polls).
+
+Posting uses Ayrshare (Business plan): each workspace gets its own Ayrshare profile, created the first time the creator taps Connect, and its profile key is stored AES-256-GCM encrypted with `SECRETS_KEY`. Suggested times are common Indian peak hours (IST) until analytics are connected.
 
 FFmpeg reads sources from presigned URLs, so workers never download whole files. A worker without `SARVAM_API_KEY` or `ANTHROPIC_API_KEY` leaves those steps queued for a worker that has the key, instead of failing them.
 
@@ -63,7 +66,7 @@ Storage: `previews/`, `thumbnails/` and `renders/` must be publicly readable (th
 | 1 | Foundation: monorepo, schema, API, upload pipeline, worker, all screens | Done |
 | 2 | Transcription (Sarvam), clip finding and ranking (Claude), captions in 4 languages, Upload and Clip Picker wired to the API | Done (add API keys to go live) |
 | 3 | Clip editor (trim, caption style, hook, follow speaker), face-tracked 9:16 render with burned-in captions | Done |
-| 4 | Publishing via posting service, calendar, scheduler | Next |
-| 5 | Sign-in (Better Auth), Razorpay billing, usage limits, beta | |
+| 4 | Publishing through Ayrshare: account linking, schedule sheet, calendar, post now / reschedule / retry / delete | Done (add `AYRSHARE_API_KEY` and `SECRETS_KEY` to go live) |
+| 5 | Sign-in (Better Auth), Razorpay billing, usage limits, beta | Next |
 
 Architecture and tech stack decisions: see the "Spinoffly — Architecture & Tech Stack" doc.

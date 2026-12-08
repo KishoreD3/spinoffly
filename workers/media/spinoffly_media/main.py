@@ -29,13 +29,20 @@ def run_one(conn: psycopg.Connection, ctx: Context, worker_id: str, kinds: list[
     started = time.monotonic()
     try:
         follow_ups = steps.HANDLERS[job.kind](conn, ctx, job)
+    except queue.Defer as wait:
+        conn.rollback()
+        queue.defer(conn, job, wait.seconds, str(wait))
+        log_event(logging.INFO, "job deferred", job=job.id, kind=job.kind, seconds=round(wait.seconds), reason=str(wait))
+        return True
     except Exception as exc:  # noqa: BLE001 - every failure is recorded and retried
         conn.rollback()
-        will_retry = queue.fail(conn, job, f"{type(exc).__name__}: {exc}")
+        permanent = isinstance(exc, queue.Permanent)
+        message = str(exc) if permanent else f"{type(exc).__name__}: {exc}"
+        will_retry = queue.fail(conn, job, message, permanent=permanent)
         log_event(logging.WARNING, "job failed", job=job.id, kind=job.kind, attempt=job.attempts,
                   retry=will_retry, error=str(exc)[:300])
         if not will_retry:
-            steps.on_permanent_failure(conn, job)
+            steps.on_permanent_failure(conn, job, message)
             if job.video_id:
                 steps.settle_video(conn, job.video_id)
         return True
@@ -60,6 +67,14 @@ def build_context(cfg: Config) -> Context:
         ctx.writer = ClaudeClipWriter(cfg.anthropic_api_key, cfg.find_model, cfg.caption_model)
     else:
         log_event(logging.WARNING, "ANTHROPIC_API_KEY not set: clip finding and caption jobs will wait in the queue")
+    if cfg.ayrshare_api_key and cfg.secrets_key:
+        from .publish import AyrsharePublisher, Secrets
+
+        ctx.publisher = AyrsharePublisher(cfg.ayrshare_api_key, base_url=cfg.ayrshare_base_url)
+        ctx.secrets = Secrets(cfg.secrets_key)
+    else:
+        log_event(logging.WARNING, "AYRSHARE_API_KEY or SECRETS_KEY not set: scheduled posts will wait in the queue")
+    ctx.media_public_base_url = cfg.media_public_base_url
     return ctx
 
 

@@ -2,7 +2,7 @@
 
 // Ported from the Figma Make prototype (AI Creator Producer Dashboard). Screens use sample data in Phase 1;
 // Phase 2 replaces the sample constants with data from `@/lib/api`, screen by screen.
-import { PIPELINE_STEPS, type ClipDto, type ClipVersionDto, type Language, type VideoDto } from '@spinoffly/shared';
+import { PIPELINE_STEPS, PLATFORMS, type AccountsResponse, type ClipDto, type ClipVersionDto, type Language, type Platform, type PostDto, type VideoDto } from '@spinoffly/shared';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, uploadVideo } from '@/lib/api';
 
@@ -197,7 +197,10 @@ function PlatformVersionCard({ item, onSave }: { item: { platform: string; time:
 }
 
 function Toast({ message, action, onAction, onDismiss }: { message: string; action?: string; onAction?: () => void; onDismiss?: () => void }) {
-  useEffect(() => { const timer = window.setTimeout(() => onDismiss?.(), 4000); return () => window.clearTimeout(timer); }, [message, onDismiss]);
+  // Only a new message restarts the timer; re-renders of the parent (polling) must not keep the toast up.
+  const dismiss = useRef(onDismiss);
+  dismiss.current = onDismiss;
+  useEffect(() => { const timer = window.setTimeout(() => dismiss.current?.(), 4000); return () => window.clearTimeout(timer); }, [message]);
   return <div className="toast" role="status"><span className="toast-check"><Icon name="check" size={15} /></span><span>{message}</span>{action && <button onClick={onAction}>{action}</button>}</div>;
 }
 
@@ -209,7 +212,26 @@ function EmptyUpload({ setScreen }: { setScreen: (s: Screen) => void }) {
   return <section className="empty-upload"><span className="empty-icon"><Icon name="upload" size={28} /></span><h2>Upload your first long video</h2><p>Drop in a podcast, vlog, or talk. Spinoffly will find the moments your audience is most likely to care about.</p><Button onClick={() => setScreen('upload')}>Choose a video</Button><small>MP4 or MOV · up to 2 hours</small></section>;
 }
 
+const DEMO_SCHEDULE = [
+  ['Instagram', 'Brands aapko kam pay kar rahe hain?', 'Today · 7:30 pm', 'Scheduled'],
+  ['YouTube', 'Why are brands underpaying you?', 'Tomorrow · 6:00 pm', 'Scheduled'],
+  ['LinkedIn', 'Most creators price by guesswork', 'Thu · 9:00 am', 'Draft'],
+  ['Instagram', '6 mahine invoice chase kiya', 'Fri · 7:30 pm', 'Scheduled'],
+  ['YouTube', 'The only 5 creator apps I pay for', 'Sat · 11:00 am', 'Draft'],
+];
+
+/** The next week of posts, or null while loading / when the API is unreachable (sample rows then). */
+function useUpcoming() {
+  const [upcoming, setUpcoming] = useState<PostDto[] | null>(null);
+  useEffect(() => {
+    const now = new Date();
+    api.posts(now, new Date(now.getTime() + 7 * 86_400_000)).then(p => setUpcoming(p.filter(x => x.status !== 'posted'))).catch(() => setUpcoming(null));
+  }, []);
+  return upcoming;
+}
+
 function Dashboard({ setScreen, demoEmpty = false }: { setScreen: (s: Screen) => void; demoEmpty?: boolean }) {
+  const upcoming = useUpcoming();
   if (demoEmpty) return <div><PageTitle title="Good morning, Arjun." /><EmptyUpload setScreen={setScreen} /></div>;
   return <div>
     <PageTitle title="Good morning, Arjun." description="Your content week is in motion." action={<Button onClick={() => setScreen('upload')} icon="upload">Upload video</Button>} />
@@ -217,13 +239,9 @@ function Dashboard({ setScreen, demoEmpty = false }: { setScreen: (s: Screen) =>
     <SectionHeading title="Ready for review" action={<button className="text-link" onClick={() => setScreen('clips')}>View all <Icon name="arrow" size={15} /></button>} />
     <div className="review-strip">{clipData.slice(0, 3).map((clip) => <button key={clip.id} className="mini-clip" onClick={() => setScreen('clips')}><VideoThumb duration={clip.duration} wide clip={clip.id} /><span className={`mini-score ${clip.score < 50 ? 'weak' : ''}`}>{clip.score} fit</span><strong>“{clip.title}”</strong><small>{clip.reason.split(' · ')[0]}</small></button>)}</div>
     <SectionHeading title="Upcoming schedule" action={<button className="text-link" onClick={() => setScreen('publish')}>Open calendar <Icon name="arrow" size={15} /></button>} />
-    <div className="card schedule-list">{[
-      ['Instagram', 'Brands aapko kam pay kar rahe hain?', 'Today · 7:30 pm', 'Scheduled'],
-      ['YouTube', 'Why are brands underpaying you?', 'Tomorrow · 6:00 pm', 'Scheduled'],
-      ['LinkedIn', 'Most creators price by guesswork', 'Thu · 9:00 am', 'Draft'],
-      ['Instagram', '6 mahine invoice chase kiya', 'Fri · 7:30 pm', 'Scheduled'],
-      ['YouTube', 'The only 5 creator apps I pay for', 'Sat · 11:00 am', 'Draft'],
-    ].map(([p, title, time, status]) => <div className="schedule-row" key={title}><PlatformIcon platform={p!} /><div><strong>{title}</strong><small>{time}</small></div><Badge tone={status === 'Scheduled' ? 'blue' : 'neutral'}>{status}</Badge></div>)}</div>
+    <div className="card schedule-list">{upcoming
+      ? (upcoming.length === 0 ? <p className="panel-helper">Nothing scheduled for the next 7 days.</p> : upcoming.slice(0, 5).map(p => <div className="schedule-row" key={p.id}><PlatformIcon platform={PLATFORM_LABELS[p.platform]} /><div><strong>{p.title}</strong><small>{p.scheduledAt ? fmtWhen(p.scheduledAt, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : ''}</small></div><Badge tone={statusTone(STATUS_LABELS[p.status])}>{STATUS_LABELS[p.status]}</Badge></div>))
+      : DEMO_SCHEDULE.map(([p, title, time, status]) => <div className="schedule-row" key={title}><PlatformIcon platform={p!} /><div><strong>{title}</strong><small>{time}</small></div><Badge tone={status === 'Scheduled' ? 'blue' : 'neutral'}>{status}</Badge></div>)}</div>
   </div>;
 }
 
@@ -370,6 +388,8 @@ function ClipPicker({ setScreen, demoLoading = false, videoId, onEdit }: { setSc
   const [languageLabel, setLanguageLabel] = useState('Hinglish');
   const [toast, setToast] = useState('');
   const [expanded, setExpanded] = useState(false);
+  const [scheduling, setScheduling] = useState(false);
+  const [slots, setSlots] = useState<Partial<Record<Platform, string>>>({});
   const lastSkipped = useRef<string | null>(null);
 
   useEffect(() => {
@@ -399,6 +419,8 @@ function ClipPicker({ setScreen, demoLoading = false, videoId, onEdit }: { setSc
     if (clip) act(clip, 'restore', 'Skip undone');
   };
 
+  useEffect(() => { if (!clips[0]?.demo && clips.length) api.slots(['instagram', 'youtube', 'linkedin']).then(setSlots).catch(() => undefined); }, [clips]);
+
   if (demoLoading || loading) return <Skeleton type="clips" />;
 
   const shown = expanded ? clips : clips.slice(0, 3);
@@ -411,7 +433,7 @@ function ClipPicker({ setScreen, demoLoading = false, videoId, onEdit }: { setSc
       .sort((a, b) => Object.keys(PLATFORM_ORDER).indexOf(a.platform) - Object.keys(PLATFORM_ORDER).indexOf(b.platform))
       .map(v => ({
       key: v.id,
-      item: { platform: PLATFORM_ORDER[v.platform]!.label, time: PLATFORM_ORDER[v.platform]!.time, caption: v.caption, hook: v.hook },
+      item: { platform: PLATFORM_ORDER[v.platform]!.label, time: slots[v.platform] ? fmtWhen(slots[v.platform]!, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '', caption: v.caption, hook: v.hook },
       save: async (caption: string) => {
         await api.saveCaption(v.id, caption);
         setVersions(s => ({ ...s, versions: s.versions.map(x => (x.id === v.id ? { ...x, caption } : x)) }));
@@ -427,8 +449,9 @@ function ClipPicker({ setScreen, demoLoading = false, videoId, onEdit }: { setSc
         {video?.previewUrl && current?.start !== undefined && <video key={current.id} className="panel-preview" src={`${video.previewUrl}#t=${current.start},${current.end}`} poster={current.thumbnail} controls playsInline preload="none" />}
         <div className="panel-top"><div><p className="eyebrow">SELECTED CLIP</p><h2>One clip, three native versions</h2></div><LanguagePills selected={languageLabel} onSelect={setLanguageLabel} /></div>
         <div className="versions-list">{versions.pending && !isDemo ? <><div className="skeleton version-skeleton" /><div className="skeleton version-skeleton" /><div className="skeleton version-skeleton" /><p className="panel-helper">Writing captions in {languageLabel}…</p></> : cards.map(c => <PlatformVersionCard key={c.key} item={c.item} onSave={c.save} />)}</div>
-        <Button variant="dark" className="full-button" onClick={() => setToast('Scheduling arrives in Phase 4')}>Schedule all 3 <Icon name="arrow" size={17} /></Button><p className="panel-helper"><Icon name="clock" size={15} /> Posting times come from when your own audience is active.</p></aside></div>
-    {toast && <Toast message={toast} action={toast === 'Clip skipped' ? 'Undo' : undefined} onAction={undo} onDismiss={() => setToast('')} />}
+        <Button variant="dark" className="full-button" onClick={() => (isDemo ? setToast('Upload a video to schedule real clips') : versions.versions.length ? setScheduling(true) : setToast(`Captions in ${languageLabel} are still being written`))}>Schedule this clip <Icon name="arrow" size={17} /></Button><p className="panel-helper"><Icon name="clock" size={15} /> Suggested times are common peak hours in India; you can change each one.</p></aside></div>
+    {scheduling && current && <ScheduleSheet clip={current} language={language} captionPlatforms={versions.versions.map(v => v.platform)} onClose={() => setScheduling(false)} onScheduled={posts => { setScheduling(false); setStatus(current.id, 'approved'); setToast(`${posts.length} post${posts.length > 1 ? 's' : ''} scheduled`); }} />}
+    {toast && <Toast message={toast} action={toast === 'Clip skipped' ? 'Undo' : toast.endsWith('scheduled') ? 'Open calendar' : undefined} onAction={toast === 'Clip skipped' ? undo : () => setScreen('publish')} onDismiss={() => setToast('')} />}
   </div>;
 }
 
@@ -582,7 +605,7 @@ const calendarPosts = [
 
 const statusTone = (s: string) => (s === 'Failed' ? 'orange' : s === 'Scheduled' ? 'blue' : s === 'Posted' ? 'dark' : 'neutral');
 
-function Publish({ setScreen, demoEmpty = false }: { setScreen: (screen: Screen) => void; demoEmpty?: boolean }) {
+function DemoPublish({ setScreen, demoEmpty = false }: { setScreen: (screen: Screen) => void; demoEmpty?: boolean }) {
   const [view, setView] = useState('Calendar');
   const [selected, setSelected] = useState<typeof calendarPosts[number] | null>(null);
   const [toast, setToast] = useState('');
@@ -590,12 +613,169 @@ function Publish({ setScreen, demoEmpty = false }: { setScreen: (screen: Screen)
   const [connected, setConnected] = useState(false);
   const weeks = ['November 30–December 6, 2026', 'December 7–13, 2026', 'December 14–20, 2026'];
   if (demoEmpty) return <div><PageTitle title="Publish" /><section className="empty-upload"><span className="empty-icon"><Icon name="calendar" size={28} /></span><h2>Your calendar is wide open</h2><p>Approve a clip and Spinoffly will suggest the best time to publish it.</p><Button onClick={() => setScreen('clips')}>Open Clip Picker</Button></section></div>;
-  return <div><PageTitle eyebrow="7–13 DECEMBER 2026" title="Publish" description="Eight posts across three platforms this week." action={<div className="segmented">{['Calendar', 'List'].map(v => <button key={v} className={view === v ? 'active' : ''} aria-pressed={view === v} onClick={() => setView(v)}>{v}</button>)}</div>} />
+  return <div><PageTitle eyebrow="7–13 DECEMBER 2026 · SAMPLE" title="Publish" description="Sample week. Start the API to see your own schedule." action={<div className="segmented">{['Calendar', 'List'].map(v => <button key={v} className={view === v ? 'active' : ''} aria-pressed={view === v} onClick={() => setView(v)}>{v}</button>)}</div>} />
     {!connected && <div className="disconnect-banner"><PlatformIcon platform="Instagram" /><div><strong>Reconnect Instagram to keep your scheduled posts going</strong><span>Your access expires in 3 days.</span></div><Button variant="secondary" onClick={() => { setConnected(true); setToast('Instagram connected'); }}>Reconnect</Button><button className="icon-button" aria-label="Dismiss" onClick={() => setConnected(true)}><Icon name="close" size={17} /></button></div>}
     {view === 'Calendar' ? <section className="calendar-card"><div className="calendar-toolbar"><Button variant="secondary" onClick={() => setWeek(1)}>Today</Button><div><button className="icon-button" aria-label="Previous week" onClick={() => setWeek(value => Math.max(0, value - 1))}><Icon name="chevron" size={17} /></button><h2>{weeks[week]}</h2><button className="icon-button next" aria-label="Next week" onClick={() => setWeek(value => Math.min(2, value + 1))}><Icon name="chevron" size={17} /></button></div><span>India Standard Time</span></div><div className="calendar-scroll"><div className="calendar-grid">{['Mon 7', 'Tue 8', 'Wed 9', 'Thu 10', 'Fri 11', 'Sat 12', 'Sun 13'].map((d, day) => <div className="calendar-day" key={d}><div className={day === 1 ? 'today' : ''}>{d.split(' ')[0]}<strong>{d.split(' ')[1]}</strong></div><div className="day-body">{calendarPosts.filter(p => p.day === day).map(post => <button className="calendar-post" key={post.title} onClick={() => setSelected(post)}><div><PlatformIcon platform={post.platform} /><span>{post.time}</span></div><strong>{post.title}</strong><Badge tone={statusTone(post.status)}>{post.status}</Badge></button>)}</div></div>)}</div></div></section>
       : <section className="card post-list">{calendarPosts.map(post => <button key={post.title} onClick={() => setSelected(post)}><PlatformIcon platform={post.platform} /><div><strong>{post.title}</strong><small>{['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][post.day]} · {post.time}</small></div><Badge tone={statusTone(post.status)}>{post.status}</Badge><Icon name="chevron" size={17} /></button>)}</section>}
     {selected && <><div className="drawer-scrim" onClick={() => setSelected(null)} /><aside className="post-drawer" role="dialog" aria-modal="true" aria-label={selected.title}><div className="drawer-header"><div><p className="eyebrow">SCHEDULED POST</p><h2>{selected.title}</h2></div><button className="icon-button" aria-label="Close" onClick={() => setSelected(null)}><Icon name="close" /></button></div><VideoThumb wide duration="0:42" clip={2} /><div className="drawer-section"><p className="field-label">PLATFORM</p><div className="platform-line"><PlatformIcon platform={selected.platform} /><strong>{selected.platform}</strong></div></div><div className="drawer-section"><p className="field-label">CAPTION</p><textarea aria-label="Caption" defaultValue="Brands aapko kam pay kar rahe hain? Maine rates 3× kaise kiye, 40 sec mein." /></div><div className="drawer-section"><p className="field-label">DATE & TIME</p><div className="date-fields"><input aria-label="Date" defaultValue="08 Dec 2026" /><input aria-label="Time" defaultValue={selected.time} /></div></div><div className="drawer-actions"><Button onClick={() => { setToast('Post rescheduled'); setSelected(null); }}>Reschedule</Button><Button variant="secondary">Post now</Button><Button variant="danger" icon="trash">Delete</Button></div></aside></>}
     {toast && <Toast message={toast} onDismiss={() => setToast('')} />}</div>;
+}
+
+// ---------- Publishing (Phase 4) ----------
+
+const IST = 'Asia/Kolkata';
+const IST_MS = 330 * 60_000;
+const PLATFORM_LABELS: Record<Platform, string> = { instagram: 'Instagram', youtube: 'YouTube', linkedin: 'LinkedIn', tiktok: 'TikTok' };
+const PLATFORM_FORMATS: Record<Platform, string> = { instagram: 'Instagram Reels', youtube: 'YouTube Shorts', linkedin: 'LinkedIn video', tiktok: 'TikTok' };
+const STATUS_LABELS: Record<PostDto['status'], string> = { draft: 'Draft', scheduled: 'Scheduled', publishing: 'Publishing', posted: 'Posted', failed: 'Failed' };
+
+const fmtWhen = (iso: string, opts: Intl.DateTimeFormatOptions = { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) =>
+  new Intl.DateTimeFormat('en-IN', { ...opts, timeZone: IST }).format(new Date(iso));
+const fmtClock = (iso: string) => fmtWhen(iso, { hour: 'numeric', minute: '2-digit' });
+/** A <input type="datetime-local"> value in IST, and back. */
+const toInputIST = (iso: string) => new Date(new Date(iso).getTime() + IST_MS).toISOString().slice(0, 16);
+const fromInputIST = (value: string) => new Date(`${value}:00+05:30`).toISOString();
+const istDayKey = (d: Date) => new Date(d.getTime() + IST_MS).toISOString().slice(0, 10);
+/** Monday 00:00 IST of the week containing `d`. */
+function weekStartIST(d: Date): Date {
+  const ist = new Date(d.getTime() + IST_MS);
+  const midnight = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()) - IST_MS;
+  return new Date(midnight - ((ist.getUTCDay() + 6) % 7) * 86_400_000);
+}
+
+function useAccounts() {
+  const [accounts, setAccounts] = useState<AccountsResponse | null>(null);
+  useEffect(() => { api.accounts().then(setAccounts).catch(() => setAccounts(null)); }, []);
+  return accounts;
+}
+
+function ScheduleSheet({ clip, language, captionPlatforms, onClose, onScheduled }: {
+  clip: UiClip; language: Language; captionPlatforms: Platform[]; onClose: () => void; onScheduled: (posts: PostDto[]) => void;
+}) {
+  const accounts = useAccounts();
+  // TikTok reuses the Instagram caption, so it is offered whenever Instagram is.
+  const offered = PLATFORMS.filter(p => captionPlatforms.includes(p === 'tiktok' ? 'instagram' : p));
+  const [rows, setRows] = useState<Partial<Record<Platform, { on: boolean; at: string }>>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    api.slots(offered).then(slots => setRows(Object.fromEntries(offered.map(p => [p, { on: p !== 'tiktok', at: slots[p] ? toInputIST(slots[p]!) : '' }]))))
+      .catch(() => setError('Could not load suggested times.'));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clip.id]);
+  const linked = new Set(accounts?.accounts.map(a => a.platform));
+  const chosen = offered.filter(p => rows[p]?.on);
+  const unlinked = chosen.filter(p => !linked.has(p));
+  const submit = async () => {
+    setBusy(true); setError('');
+    try {
+      const posts = await api.schedule({ clipId: clip.id, language, items: chosen.map(p => ({ platform: p, at: rows[p]!.at ? fromInputIST(rows[p]!.at) : 'auto' })) });
+      onScheduled(posts);
+    } catch (e) { setError(e instanceof Error ? e.message : 'Could not schedule'); } finally { setBusy(false); }
+  };
+  return <><div className="drawer-scrim" onClick={onClose} /><aside className="post-drawer schedule-sheet" role="dialog" aria-modal="true" aria-label="Schedule this clip">
+    <div className="drawer-header"><div><p className="eyebrow">SCHEDULE · {LANGUAGE_LABELS[language]?.toUpperCase()} CAPTIONS</p><h2>{clip.title}</h2></div><button className="icon-button" aria-label="Close" onClick={onClose}><Icon name="close" /></button></div>
+    <div className="schedule-rows">{offered.map(p => { const row = rows[p]; return <div className={`schedule-pick ${row?.on ? 'on' : ''}`} key={p}>
+      <label><input type="checkbox" checked={!!row?.on} onChange={e => setRows(r => ({ ...r, [p]: { at: r[p]?.at ?? '', on: e.target.checked } }))} /><PlatformIcon platform={PLATFORM_LABELS[p]} /><span><strong>{PLATFORM_FORMATS[p]}</strong>{accounts?.configured && !linked.has(p) && <small className="orange-text">Not connected</small>}{p === 'tiktok' && <small>Uses the Instagram caption</small>}</span></label>
+      <input type="datetime-local" aria-label={`${PLATFORM_LABELS[p]} time`} value={row?.at ?? ''} disabled={!row?.on} onChange={e => setRows(r => ({ ...r, [p]: { on: true, at: e.target.value } }))} />
+    </div>; })}</div>
+    <p className="panel-helper"><Icon name="clock" size={15} /> Suggested times are common peak hours in India (IST). They&apos;ll learn from your own results once analytics are connected.</p>
+    {unlinked.length > 0 && <p className="render-status warn">Connect {unlinked.map(p => PLATFORM_LABELS[p]).join(', ')} in Settings before these times, or those posts will wait for you to retry.</p>}
+    {clip.status !== 'approved' && <p className="panel-helper">Scheduling approves this clip and starts its final render.</p>}
+    {error && <p className="render-status warn">{error}</p>}
+    <Button className="full-button" onClick={submit}>{busy ? 'Scheduling…' : chosen.length === 0 ? 'Pick a platform' : `Schedule ${chosen.length} post${chosen.length > 1 ? 's' : ''}`}</Button>
+  </aside></>;
+}
+
+function PostDrawer({ post, onClose, onChanged, onDeleted }: { post: PostDto; onClose: () => void; onChanged: (p: PostDto, message: string) => void; onDeleted: (id: string) => void }) {
+  const editable = post.status === 'scheduled' || post.status === 'failed';
+  const [caption, setCaption] = useState(post.caption);
+  const [at, setAt] = useState(post.scheduledAt ? toInputIST(post.scheduledAt) : '');
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => { setCaption(post.caption); setAt(post.scheduledAt ? toInputIST(post.scheduledAt) : ''); setError(''); }, [post]);
+  const run = async (label: string, fn: () => Promise<void>) => {
+    setBusy(label); setError('');
+    try { await fn(); } catch (e) { setError(e instanceof Error ? e.message : 'Something went wrong'); } finally { setBusy(''); }
+  };
+  const changedTime = post.scheduledAt && at && fromInputIST(at) !== new Date(post.scheduledAt).toISOString();
+  const save = () => run('save', async () => {
+    const updated = await api.updatePost(post.id, { ...(caption !== post.caption ? { caption } : {}), ...(changedTime || post.status === 'failed' ? { at: fromInputIST(at) } : {}) });
+    onChanged(updated, post.status === 'failed' ? 'Post rescheduled' : changedTime ? 'Post rescheduled' : 'Caption saved');
+  });
+  const now = () => run('now', async () => onChanged(await api.updatePost(post.id, { at: 'now', ...(caption !== post.caption ? { caption } : {}) }), 'Posting now'));
+  const remove = () => run('delete', async () => { await api.deletePost(post.id); onDeleted(post.id); });
+  const nothingChanged = caption === post.caption && !changedTime && post.status !== 'failed';
+  return <><div className="drawer-scrim" onClick={onClose} /><aside className="post-drawer" role="dialog" aria-modal="true" aria-label={post.title}>
+    <div className="drawer-header"><div><p className="eyebrow">{STATUS_LABELS[post.status].toUpperCase()} POST</p><h2>{post.title}</h2></div><button className="icon-button" aria-label="Close" onClick={onClose}><Icon name="close" /></button></div>
+    <VideoThumb wide src={post.thumbnailUrl ?? undefined} duration={fmtDuration(post.durationSeconds)} />
+    <div className="drawer-section"><p className="field-label">PLATFORM</p><div className="platform-line"><PlatformIcon platform={PLATFORM_LABELS[post.platform]} /><strong>{PLATFORM_FORMATS[post.platform]}</strong><Badge tone={statusTone(STATUS_LABELS[post.status])}>{STATUS_LABELS[post.status]}</Badge></div></div>
+    {post.status === 'failed' && post.error && <p className="render-status warn">{post.error}</p>}
+    {editable && post.renderStatus !== 'ready' && <p className="panel-helper">The final video is still rendering. The post waits for it, then goes out.</p>}
+    <div className="drawer-section"><p className="field-label">CAPTION</p><textarea aria-label="Caption" value={caption} maxLength={2200} readOnly={!editable} onChange={e => setCaption(e.target.value)} /></div>
+    <div className="drawer-section"><p className="field-label">{post.status === 'posted' ? 'POSTED' : 'DATE & TIME (IST)'}</p>{post.status === 'posted' && post.postedAt ? <p>{fmtWhen(post.postedAt)}</p> : <input className="date-input" type="datetime-local" aria-label="Date and time" value={at} disabled={!editable} onChange={e => setAt(e.target.value)} />}</div>
+    {error && <p className="render-status warn">{error}</p>}
+    <div className="drawer-actions">
+      {post.status === 'posted' && (post.postUrl ? <a className="btn btn-primary full-button" href={post.postUrl} target="_blank" rel="noreferrer">View on {PLATFORM_LABELS[post.platform]}</a> : <p className="panel-helper">Live on {PLATFORM_LABELS[post.platform]}. The link appears once the platform finishes processing.</p>)}
+      {post.status === 'publishing' && <p className="panel-helper">Sending to {PLATFORM_LABELS[post.platform]}…</p>}
+      {editable && <><Button onClick={nothingChanged ? undefined : save} className={nothingChanged ? 'is-disabled' : ''}>{busy === 'save' ? 'Saving…' : post.status === 'failed' ? 'Retry at this time' : 'Save changes'}</Button><Button variant="secondary" onClick={now}>{busy === 'now' ? 'Posting…' : post.status === 'failed' ? 'Retry now' : 'Post now'}</Button><Button variant="danger" icon="trash" onClick={remove}>{busy === 'delete' ? 'Deleting…' : 'Delete post'}</Button></>}
+    </div>
+  </aside></>;
+}
+
+function Publish({ setScreen, demoEmpty = false }: { setScreen: (screen: Screen) => void; demoEmpty?: boolean }) {
+  const [view, setView] = useState('Calendar');
+  const [week, setWeek] = useState(() => weekStartIST(new Date()));
+  const [posts, setPosts] = useState<PostDto[] | null>(null);
+  const [offline, setOffline] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [toast, setToast] = useState('');
+  const accounts = useAccounts();
+  const weekEnd = new Date(week.getTime() + 7 * 86_400_000);
+
+  const load = useCallback(async () => {
+    try { setPosts(await api.posts(week, new Date(week.getTime() + 7 * 86_400_000))); setOffline(false); } catch { setOffline(true); }
+  }, [week]);
+  useEffect(() => { setPosts(null); load(); const timer = window.setInterval(load, 20_000); return () => window.clearInterval(timer); }, [load]);
+
+  if (demoEmpty || offline) return <DemoPublish setScreen={setScreen} demoEmpty={demoEmpty} />;
+  if (posts === null) return <div><PageTitle title="Publish" /><div className="skeleton version-skeleton" /></div>;
+
+  const days = Array.from({ length: 7 }, (_, i) => new Date(week.getTime() + i * 86_400_000));
+  const today = istDayKey(new Date());
+  const byDay = new Map<string, PostDto[]>();
+  for (const p of posts) if (p.scheduledAt) byDay.set(istDayKey(new Date(p.scheduledAt)), [...(byDay.get(istDayKey(new Date(p.scheduledAt))) ?? []), p]);
+  const platforms = new Set(posts.map(p => p.platform));
+  const linked = new Set(accounts?.accounts.map(a => a.platform));
+  const waiting = [...new Set(posts.filter(p => p.status === 'scheduled').map(p => p.platform))].filter(p => !linked.has(p));
+  const current = posts.find(p => p.id === selected) ?? null;
+  const range = `${fmtWhen(week.toISOString(), { day: 'numeric', month: 'long' })} – ${fmtWhen(new Date(weekEnd.getTime() - 1).toISOString(), { day: 'numeric', month: 'long', year: 'numeric' })}`;
+  const summary = posts.length === 0 ? 'Nothing scheduled this week. Schedule clips from the Clip Picker.' : `${posts.length} post${posts.length > 1 ? 's' : ''} across ${platforms.size} platform${platforms.size > 1 ? 's' : ''} this week.`;
+  const replace = (p: PostDto, message: string) => { setPosts(list => (list ?? []).map(x => (x.id === p.id ? p : x))); setToast(message); setSelected(null); };
+
+  return <div><PageTitle eyebrow={range.toUpperCase()} title="Publish" description={summary} action={<div className="segmented">{['Calendar', 'List'].map(v => <button key={v} className={view === v ? 'active' : ''} aria-pressed={view === v} onClick={() => setView(v)}>{v}</button>)}</div>} />
+    {accounts && waiting.length > 0 && <div className="disconnect-banner"><PlatformIcon platform={PLATFORM_LABELS[waiting[0]!]} /><div><strong>Connect {waiting.map(p => PLATFORM_LABELS[p]).join(', ')} so these posts can go out</strong><span>{accounts.configured ? 'Posts to accounts that aren’t linked will fail and wait for a retry.' : 'Account linking turns on once posting is set up on the server.'}</span></div><Button variant="secondary" onClick={() => setScreen('settings')}>Open Settings</Button></div>}
+    {view === 'Calendar' ? <section className="calendar-card"><div className="calendar-toolbar"><Button variant="secondary" onClick={() => setWeek(weekStartIST(new Date()))}>Today</Button><div><button className="icon-button" aria-label="Previous week" onClick={() => setWeek(w => new Date(w.getTime() - 7 * 86_400_000))}><Icon name="chevron" size={17} /></button><h2>{range}</h2><button className="icon-button next" aria-label="Next week" onClick={() => setWeek(w => new Date(w.getTime() + 7 * 86_400_000))}><Icon name="chevron" size={17} /></button></div><span>India Standard Time</span></div>
+      <div className="calendar-scroll"><div className="calendar-grid">{days.map(d => { const key = istDayKey(d); return <div className="calendar-day" key={key}><div className={key === today ? 'today' : ''}>{fmtWhen(d.toISOString(), { weekday: 'short' })}<strong>{fmtWhen(d.toISOString(), { day: 'numeric' })}</strong></div><div className="day-body">{(byDay.get(key) ?? []).map(post => <button className="calendar-post" key={post.id} onClick={() => setSelected(post.id)}><div><PlatformIcon platform={PLATFORM_LABELS[post.platform]} /><span>{fmtClock(post.scheduledAt!)}</span></div><strong>{post.title}</strong><Badge tone={statusTone(STATUS_LABELS[post.status])}>{STATUS_LABELS[post.status]}</Badge></button>)}</div></div>; })}</div></div></section>
+      : <section className="card post-list">{posts.length === 0 ? <p className="panel-helper">Nothing scheduled this week.</p> : posts.map(post => <button key={post.id} onClick={() => setSelected(post.id)}><PlatformIcon platform={PLATFORM_LABELS[post.platform]} /><div><strong>{post.title}</strong><small>{post.scheduledAt ? fmtWhen(post.scheduledAt) : ''}</small></div><Badge tone={statusTone(STATUS_LABELS[post.status])}>{STATUS_LABELS[post.status]}</Badge><Icon name="chevron" size={17} /></button>)}</section>}
+    {current && <PostDrawer post={current} onClose={() => setSelected(null)} onChanged={replace} onDeleted={id => { setPosts(list => (list ?? []).filter(x => x.id !== id)); setSelected(null); setToast('Post deleted'); }} />}
+    {toast && <Toast message={toast} onDismiss={() => setToast('')} />}</div>;
+}
+
+function ConnectedAccounts({ notify }: { notify: (message: string) => void }) {
+  const accounts = useAccounts();
+  const [busy, setBusy] = useState(false);
+  const connect = async () => {
+    setBusy(true);
+    try { window.location.href = (await api.connectAccounts()).url; } catch (e) { notify(e instanceof Error ? e.message : 'Could not open account linking'); setBusy(false); }
+  };
+  if (!accounts) return null;
+  const byPlatform = new Map(accounts.accounts.map(a => [a.platform, a]));
+  return <section className="card account-list">
+    {!accounts.configured && <p className="panel-helper account-note">Account linking turns on once posting is set up on the server. Until then you can still schedule; posts wait until accounts are connected.</p>}
+    {PLATFORMS.map(p => { const a = byPlatform.get(p); return <div key={p}><PlatformIcon platform={PLATFORM_LABELS[p]} /><div><strong>{PLATFORM_FORMATS[p]}</strong><small>{a ? (a.profileUrl ? <a href={a.profileUrl} target="_blank" rel="noreferrer">@{a.handle}</a> : `@${a.handle}`) : 'Not connected'}</small></div>{a ? <Badge tone="blue"><Icon name="check" size={14} /> Connected</Badge> : <Button variant="secondary" onClick={accounts.configured ? connect : undefined} className={accounts.configured ? '' : 'is-disabled'}>{busy ? 'Opening…' : 'Connect'}</Button>}</div>; })}
+    {accounts.configured && accounts.accounts.length > 0 && <div><span /><div><small>Add or remove accounts on the linking page.</small></div><Button variant="secondary" onClick={connect}>Manage</Button></div>}
+  </section>;
 }
 
 function InsightCard({ tag, tone, title, children, onOpen }: { tag: string; tone: 'blue' | 'orange'; title: string; children: ReactNode; onOpen: () => void }) {
@@ -629,10 +809,9 @@ function Ideas({ setScreen }: { setScreen: (screen: Screen) => void }) {
 
 function Settings({ openDemo }: { openDemo: (screen: Screen, state: string) => void }) {
   const [language, setLanguage] = useState('Hinglish');
-  const [connected, setConnected] = useState<string[]>([]);
   const [toast, setToast] = useState('');
   return <div><PageTitle title="Settings & billing" description="Manage your accounts, defaults, and plan." />
-    <SectionHeading title="Connected accounts" /><section className="card account-list">{['YouTube', 'Instagram', 'LinkedIn', 'TikTok'].map((p, i) => <div key={p}><PlatformIcon platform={p} /><div><strong>{p}</strong><small>{i === 3 && !connected.includes(p) ? 'Not connected' : '@arjunbuilds · Connected'}</small></div>{connected.includes(p) ? <Badge tone="blue"><Icon name="check" size={14} /> Connected</Badge> : <Button variant="secondary" onClick={() => { setConnected(value => [...value, p]); setToast(`${p} connected`); }}>{i === 3 ? 'Connect' : 'Reconnect'}</Button>}</div>)}</section>
+    <SectionHeading title="Connected accounts" /><ConnectedAccounts notify={setToast} />
     <SectionHeading title="Voice & language" /><section className="card settings-section"><div><strong>Default caption language</strong><p>Spinoffly can still suggest a different language when your results support it.</p></div><LanguagePills selected={language} onSelect={setLanguage} /></section>
     <SectionHeading title="Choose your plan" /><div className="plans">{([
       ['Creator', '₹999', '1 creator · 4 platforms', true],
@@ -651,7 +830,17 @@ export default function SpinofflyApp() {
   const [demoState, setDemoState] = useState('');
   const [videoId, setVideoId] = useState<string | null>(null);
   const [editClipId, setEditClipId] = useState<string | null>(null);
-  useEffect(() => { setVideoId(recallVideo()); }, []);
+  useEffect(() => {
+    setVideoId(recallVideo());
+    // Back from the posting service's account-linking page.
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('connected')) {
+      url.searchParams.delete('connected');
+      window.history.replaceState(null, '', url.toString());
+      setScreen('settings');
+      setGlobalToast('Accounts updated');
+    }
+  }, []);
   const onVideo = (id: string) => { rememberVideo(id); setVideoId(id); };
   const navigate = (destination: Screen) => { setDemoState(''); setScreen(destination); };
   const openDemo = (destination: Screen, state: string) => { setDemoState(state); setScreen(destination); };

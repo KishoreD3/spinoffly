@@ -1,5 +1,10 @@
 import {
   UPLOAD_PART_BYTES,
+  type AccountsResponse,
+  type Platform,
+  type PostDto,
+  type SchedulePostsBody,
+  type UpdatePostBody,
   type ClipDetailDto,
   type ClipDto,
   type ClipEditBody,
@@ -21,6 +26,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
     throw new Error(body.error ?? `Request failed (${res.status})`);
   }
+  if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
 }
 
@@ -41,6 +47,15 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  accounts: () => request<AccountsResponse>('/v1/social/accounts'),
+  connectAccounts: () => request<{ url: string }>('/v1/social/connect', { method: 'POST' }),
+  posts: (from: Date, to: Date) =>
+    request<PostDto[]>(`/v1/posts?from=${encodeURIComponent(from.toISOString())}&to=${encodeURIComponent(to.toISOString())}`),
+  slots: (platforms: readonly Platform[]) => request<Partial<Record<Platform, string>>>(`/v1/posts/slots?platforms=${platforms.join(',')}`),
+  schedule: (body: SchedulePostsBody) => request<PostDto[]>('/v1/posts', { method: 'POST', body: JSON.stringify(body) }),
+  updatePost: (id: string, body: UpdatePostBody) =>
+    request<PostDto>(`/v1/posts/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deletePost: (id: string) => request<void>(`/v1/posts/${id}`, { method: 'DELETE' }),
   saveCaption: (versionId: string, caption: string) =>
     request<{ id: string; caption: string }>(`/v1/versions/${versionId}`, {
       method: 'POST',

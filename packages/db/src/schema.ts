@@ -45,6 +45,9 @@ export const workspaces = pgTable('workspaces', {
   name: text('name').notNull(),
   defaultLanguage: text('default_language').notNull().default('hinglish'),
   voiceSamples: jsonb('voice_samples').$type<string[]>().notNull().default([]),
+  /** Posting-service profile key, AES-256-GCM encrypted by the API. */
+  postingProfileKeyEnc: text('posting_profile_key_enc'),
+  postingProfileRef: text('posting_profile_ref'),
   createdAt: ts('created_at').notNull().defaultNow(),
 });
 
@@ -56,6 +59,9 @@ export const socialAccounts = pgTable('social_accounts', {
   externalId: text('external_id'),
   encryptedTokens: text('encrypted_tokens'),
   tokenExpiresAt: ts('token_expires_at'),
+  displayName: text('display_name'),
+  profileUrl: text('profile_url'),
+  avatarUrl: text('avatar_url'),
   connectedAt: ts('connected_at').notNull().defaultNow(),
 });
 
@@ -125,6 +131,13 @@ export const posts = pgTable('posts', {
   id: uuid('id').primaryKey().defaultRandom(),
   clipVersionId: uuid('clip_version_id').notNull().references(() => clipVersions.id, { onDelete: 'cascade' }),
   socialAccountId: uuid('social_account_id').references(() => socialAccounts.id, { onDelete: 'set null' }),
+  workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  clipId: uuid('clip_id').notNull().references(() => clips.id, { onDelete: 'cascade' }),
+  platform: platform('platform').notNull(),
+  language: text('language').notNull(),
+  title: text('title').notNull(),
+  caption: text('caption').notNull(),
+  postUrl: text('post_url'),
   status: postStatus('status').notNull().default('draft'),
   scheduledAt: ts('scheduled_at'),
   postedAt: ts('posted_at'),

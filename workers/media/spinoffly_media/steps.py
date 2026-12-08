@@ -30,6 +30,9 @@ class Context:
     transcriber: Transcriber | None = None
     writer: ClipWriter | None = None
     thumb_workers: int = 4
+    publisher: Any = None  # publish.Publisher
+    secrets: Any = None  # publish.Secrets
+    media_public_base_url: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
     def need_transcriber(self) -> Transcriber:
@@ -310,10 +313,93 @@ def render_clip(conn: psycopg.Connection, ctx: Context, job: Job) -> FollowUps |
     return None
 
 
-def on_permanent_failure(conn: psycopg.Connection, job: Job) -> None:
+# ---------- publishing ----------
+
+RENDER_WAIT_SECONDS = 20
+
+
+def _public_url(ctx: Context, key: str) -> str:
+    if ctx.media_public_base_url:
+        return f"{ctx.media_public_base_url.rstrip('/')}/{key}"
+    return ctx.storage.presigned_get(key, expires_seconds=6 * 3600)
+
+
+def publish_post(conn: psycopg.Connection, ctx: Context, job: Job) -> FollowUps | None:
+    """Send one scheduled post to the posting service at its time, once the clip's final render exists."""
+    from .publish import PublishError, PublishRequest, UncertainPublish
+    from .queue import Defer, Permanent
+
+    post_id = job.payload["postId"]
+    row = conn.execute(
+        """
+        SELECT p.status, p.platform, p.title, p.caption, extract(epoch from (p.scheduled_at - now())),
+               c.id, c.video_id, c.render_status, c.render_key, w.posting_profile_key_enc
+          FROM posts p JOIN clips c ON c.id = p.clip_id JOIN workspaces w ON w.id = p.workspace_id
+         WHERE p.id = %s
+        """,
+        (post_id,),
+    ).fetchone()
+    if row is None:
+        return None  # deleted after it was queued
+    status, platform, title, caption, wait, clip_id, video_id, render_status, render_key, profile_enc = row
+    if status == "publishing":
+        raise Permanent("Publishing was interrupted. Check the platform before you retry, so it doesn't post twice.")
+    if status != "scheduled":
+        return None
+    if wait is not None and wait > 1:
+        raise Defer(float(wait), "Rescheduled for later")
+    if render_status == "failed":
+        raise Permanent("The final video couldn't be made. Open the clip, save it again, then retry.")
+    if render_status != "ready" or not render_key:
+        if render_status == "none":
+            conn.execute("UPDATE clips SET render_status = 'queued', updated_at = now() WHERE id = %s", (clip_id,))
+            conn.execute("INSERT INTO jobs (kind, video_id, payload) VALUES ('clip.render', %s, %s::jsonb)",
+                         (video_id, json.dumps({"clipId": str(clip_id), "videoId": str(video_id)})))
+            conn.commit()
+        raise Defer(RENDER_WAIT_SECONDS, "Waiting for the final video")
+    if not profile_enc:
+        raise Permanent("Connect your accounts in Settings, then retry.")
+
+    # Commit 'publishing' before the call: if this worker dies mid-request, the post is never sent twice.
+    claimed = conn.execute(
+        "UPDATE posts SET status = 'publishing', updated_at = now() WHERE id = %s AND status = 'scheduled'", (post_id,)
+    ).rowcount
+    conn.commit()
+    if claimed == 0:
+        return None
+
+    request = PublishRequest(platform=platform, title=title, caption=caption, video_url=_public_url(ctx, render_key))
+    try:
+        result = ctx.publisher.publish(ctx.secrets.decrypt(profile_enc), request)
+    except PublishError as exc:
+        if exc.retryable:
+            conn.execute("UPDATE posts SET status = 'scheduled', updated_at = now() WHERE id = %s", (post_id,))
+            conn.commit()
+            raise
+        raise Permanent(str(exc)) from exc
+    except UncertainPublish as exc:
+        raise Permanent(f"We couldn't confirm the post went out ({exc}). Check {platform} before you retry.") from exc
+
+    conn.execute(
+        """
+        UPDATE posts SET status = 'posted', posted_at = now(), external_post_id = %s, post_url = %s,
+                         error = NULL, updated_at = now()
+         WHERE id = %s
+        """,
+        (result.external_id, result.url, post_id),
+    )
+    conn.commit()
+    return None
+
+
+def on_permanent_failure(conn: psycopg.Connection, job: Job, error: str = "") -> None:
     """Make a failure visible where the creator looks for it."""
     if job.kind == "clip.render" and job.payload.get("clipId"):
         conn.execute("UPDATE clips SET render_status = 'failed', updated_at = now() WHERE id = %s", (job.payload["clipId"],))
+        conn.commit()
+    if job.kind == "post.publish" and job.payload.get("postId"):
+        conn.execute("UPDATE posts SET status = 'failed', error = %s, updated_at = now() WHERE id = %s",
+                     (error[:1000] or "Posting failed", job.payload["postId"]))
         conn.commit()
 
 
@@ -325,12 +411,14 @@ HANDLERS: dict[str, Handler] = {
     "video.transcribe": transcribe_video,
     "video.find_clips": find_clips,
     "clip.write_versions": write_versions,
+    "post.publish": publish_post,
 }
 
 # Steps that need an outside service. A worker without that key leaves these jobs queued
 # for a worker that has it, instead of failing them.
 NEEDS_TRANSCRIBER = {"video.transcribe"}
 NEEDS_WRITER = {"video.find_clips", "clip.write_versions"}
+NEEDS_PUBLISHER = {"post.publish"}
 
 
 def available_kinds(ctx: Context) -> list[str]:
@@ -339,6 +427,8 @@ def available_kinds(ctx: Context) -> list[str]:
         kinds -= NEEDS_TRANSCRIBER
     if ctx.writer is None:
         kinds -= NEEDS_WRITER
+    if ctx.publisher is None or ctx.secrets is None:
+        kinds -= NEEDS_PUBLISHER
     return sorted(kinds)
 
 

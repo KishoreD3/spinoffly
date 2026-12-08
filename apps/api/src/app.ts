@@ -24,6 +24,7 @@ import { secureHeaders } from 'hono/secure-headers';
 import { timing } from 'hono/timing';
 import { requireWorkspace, type AuthVars } from './auth.js';
 import { UPLOAD_PIPELINE, enqueueJobs, enqueueRender } from './jobs.js';
+import { publishingRoutes, type PublishingDeps } from './publishing.js';
 import type { Storage } from './storage.js';
 
 export interface AppDeps {
@@ -31,6 +32,9 @@ export interface AppDeps {
   storage: Storage;
   webOrigin: string;
   devWorkspaceId?: string;
+  /** Posting service and secrets; null or absent until their keys are set. */
+  posting?: PublishingDeps['posting'];
+  now?: () => Date;
 }
 
 const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
@@ -70,7 +74,7 @@ export function createApp(deps: AppDeps) {
   app.use('*', timing());
   app.use('*', secureHeaders());
   // Credentials allowed: the web app sends its session cookie (Phase 5 sign-in) with every call.
-  app.use('*', cors({ origin: deps.webOrigin, allowMethods: ['GET', 'POST'], credentials: true, maxAge: 600 }));
+  app.use('*', cors({ origin: deps.webOrigin, allowMethods: ['GET', 'POST', 'PATCH', 'DELETE'], credentials: true, maxAge: 600 }));
   // JSON bodies only; video bytes go straight to storage.
   app.use('*', bodyLimit({ maxSize: 256 * 1024 }));
 
@@ -383,6 +387,8 @@ export function createApp(deps: AppDeps) {
     if (!result) throw new HTTPException(404, { message: 'Not found' });
     return c.json(result);
   });
+
+  v1.route('/', publishingRoutes({ db, storage, webOrigin: deps.webOrigin, posting: deps.posting ?? null, now: deps.now }));
 
   app.route('/v1', v1);
 

@@ -13,6 +13,18 @@ import psycopg
 BACKOFF_BASE_SECONDS = 10
 
 
+class Defer(Exception):
+    """Not ready yet: run this job again after `seconds`, without using up an attempt."""
+
+    def __init__(self, seconds: float, reason: str) -> None:
+        super().__init__(reason)
+        self.seconds = seconds
+
+
+class Permanent(Exception):
+    """Retrying cannot help (or could do harm, such as posting twice): fail now."""
+
+
 @dataclass
 class Job:
     id: str
@@ -61,9 +73,9 @@ def succeed(conn: psycopg.Connection, job: Job, follow_ups: list[tuple[str, dict
     conn.commit()
 
 
-def fail(conn: psycopg.Connection, job: Job, error: str) -> bool:
+def fail(conn: psycopg.Connection, job: Job, error: str, permanent: bool = False) -> bool:
     """Record a failure. Returns True if the job will be retried, False if it is now permanently failed."""
-    retry = job.attempts < job.max_attempts
+    retry = not permanent and job.attempts < job.max_attempts
     delay = BACKOFF_BASE_SECONDS * (2 ** (job.attempts - 1))
     conn.execute(
         """
@@ -77,6 +89,20 @@ def fail(conn: psycopg.Connection, job: Job, error: str) -> bool:
     )
     conn.commit()
     return retry
+
+
+def defer(conn: psycopg.Connection, job: Job, seconds: float, reason: str) -> None:
+    conn.execute(
+        """
+        UPDATE jobs
+           SET status = 'queued', attempts = GREATEST(attempts - 1, 0),
+               run_after = now() + make_interval(secs => %(delay)s),
+               last_error = %(reason)s, locked_by = NULL, locked_at = NULL, updated_at = now()
+         WHERE id = %(id)s
+        """,
+        {"delay": max(1.0, seconds), "reason": reason[:4000], "id": job.id},
+    )
+    conn.commit()
 
 
 def requeue_stale(conn: psycopg.Connection, minutes: int) -> int:

@@ -24,6 +24,7 @@ export const JOB_KINDS = [
   'video.find_clips',
   'clip.write_versions',
   'clip.render',
+  'post.publish',
 ] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
@@ -139,4 +140,108 @@ export interface VideoDto {
   createdAt: string;
   /** Present on single-video reads: each pipeline job and its state. */
   steps?: { kind: string; status: 'queued' | 'running' | 'succeeded' | 'failed' }[];
+}
+
+// ---- Publishing (Phase 4) ----
+
+export const POST_STATUSES = ['draft', 'scheduled', 'publishing', 'posted', 'failed'] as const;
+export type PostStatus = (typeof POST_STATUSES)[number];
+
+/** The longest caption every platform accepts (Instagram and TikTok cap at 2,200 characters). */
+export const MAX_POST_CAPTION = 2200;
+
+/** When to post: an ISO time, 'now', or 'auto' for the next suggested slot. */
+export const PostTime = z.union([z.string().datetime({ offset: true }), z.literal('now'), z.literal('auto')]);
+
+export const SchedulePostsBody = z.object({
+  clipId: z.string().uuid(),
+  language: Language,
+  items: z
+    .array(z.object({ platform: Platform, at: PostTime }))
+    .min(1)
+    .max(PLATFORMS.length)
+    .refine((items) => new Set(items.map((i) => i.platform)).size === items.length, 'Each platform once'),
+});
+export type SchedulePostsBody = z.infer<typeof SchedulePostsBody>;
+
+export const UpdatePostBody = z
+  .object({ at: PostTime.optional(), caption: z.string().trim().min(1).max(MAX_POST_CAPTION).optional() })
+  .refine((b) => b.at !== undefined || b.caption !== undefined, 'Nothing to change');
+export type UpdatePostBody = z.infer<typeof UpdatePostBody>;
+
+export const PostsQuery = z.object({ from: z.string().datetime({ offset: true }), to: z.string().datetime({ offset: true }) });
+
+export interface PostDto {
+  id: string;
+  clipId: string;
+  platform: Platform;
+  language: Language;
+  status: PostStatus;
+  title: string;
+  caption: string;
+  scheduledAt: string | null;
+  postedAt: string | null;
+  postUrl: string | null;
+  error: string | null;
+  thumbnailUrl: string | null;
+  durationSeconds: number;
+  /** The post waits for this render before it goes out. */
+  renderStatus: 'none' | 'queued' | 'rendering' | 'ready' | 'failed';
+}
+
+export interface SocialAccountDto {
+  platform: Platform;
+  handle: string;
+  displayName: string | null;
+  profileUrl: string | null;
+  avatarUrl: string | null;
+}
+
+export interface AccountsResponse {
+  /** False until the posting service key is set on the server. */
+  configured: boolean;
+  accounts: SocialAccountDto[];
+}
+
+/**
+ * Typical evening and morning peaks for Indian audiences, in IST, used until a creator's own
+ * analytics are connected. Minutes after midnight.
+ */
+export const DEFAULT_POST_TIMES: Record<Platform, number> = {
+  instagram: 19 * 60 + 30,
+  youtube: 18 * 60,
+  linkedin: 9 * 60,
+  tiktok: 20 * 60,
+};
+
+const IST_OFFSET_MS = 330 * 60_000;
+
+/**
+ * The next suggested time for each platform: that platform's daily peak, at least 30 minutes from
+ * now, on the first day that platform has nothing scheduled yet, so posts spread out one a day.
+ */
+export function suggestSlots(
+  platforms: readonly Platform[],
+  taken: readonly { platform: Platform; at: Date }[],
+  now: Date = new Date(),
+): Record<string, Date> {
+  const dayKey = (d: Date) => new Date(d.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
+  const earliest = now.getTime() + 30 * 60_000;
+  const istMidnight = (ms: number) => {
+    const ist = new Date(ms + IST_OFFSET_MS);
+    return Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()) - IST_OFFSET_MS;
+  };
+  const out: Record<string, Date> = {};
+  for (const platform of platforms) {
+    const busy = new Set(taken.filter((t) => t.platform === platform).map((t) => dayKey(t.at)));
+    let day = istMidnight(now.getTime());
+    for (let i = 0; i < 60; i++, day += 86_400_000) {
+      const at = new Date(day + DEFAULT_POST_TIMES[platform] * 60_000);
+      if (at.getTime() >= earliest && !busy.has(dayKey(at))) {
+        out[platform] = at;
+        break;
+      }
+    }
+  }
+  return out;
 }
