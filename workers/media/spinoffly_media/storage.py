@@ -12,6 +12,7 @@ class Storage(Protocol):
     def presigned_get(self, key: str, expires_seconds: int = 3600) -> str: ...
     def upload(self, path: str, key: str, content_type: str) -> None: ...
     def upload_bytes(self, data: bytes, key: str, content_type: str) -> None: ...
+    def get_bytes(self, key: str) -> bytes: ...
 
 
 class S3Storage:
@@ -40,3 +41,6 @@ class S3Storage:
     def upload_bytes(self, data: bytes, key: str, content_type: str) -> None:
         # Private data (e.g. transcripts): no long public cache header.
         self._s3.put_object(Bucket=self._bucket, Key=key, Body=data, ContentType=content_type)
+
+    def get_bytes(self, key: str) -> bytes:
+        return self._s3.get_object(Bucket=self._bucket, Key=key)["Body"].read()

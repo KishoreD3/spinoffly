@@ -1,8 +1,10 @@
 import { zValidator } from './validate.js';
-import { clipVersions, clips, feedbackEvents, jobs, videos, type Database } from '@spinoffly/db';
+import { clipVersions, clips, feedbackEvents, jobs, transcripts, videos, type Database } from '@spinoffly/db';
 import {
   CaptionEditBody,
   ClipActionBody,
+  ClipEditBody,
+  type ClipDetailDto,
   CompleteUploadBody,
   CreateUploadBody,
   UPLOAD_PART_BYTES,
@@ -21,7 +23,7 @@ import { requestId } from 'hono/request-id';
 import { secureHeaders } from 'hono/secure-headers';
 import { timing } from 'hono/timing';
 import { requireWorkspace, type AuthVars } from './auth.js';
-import { UPLOAD_PIPELINE, enqueueJobs } from './jobs.js';
+import { UPLOAD_PIPELINE, enqueueJobs, enqueueRender } from './jobs.js';
 import type { Storage } from './storage.js';
 
 export interface AppDeps {
@@ -206,10 +208,104 @@ export function createApp(deps: AppDeps) {
       if (!owned) return null;
       const [row] = await tx.update(clips).set({ status, updatedAt: new Date() }).where(eq(clips.id, id)).returning();
       await tx.insert(feedbackEvents).values({ workspaceId, clipId: id, kind: action });
+      // Approval is when the final file is needed: render it now, in the background.
+      if (row && action === 'approve' && (row.renderStatus === 'none' || row.renderStatus === 'failed')) {
+        await tx.update(clips).set({ renderStatus: 'queued' }).where(eq(clips.id, id));
+        await enqueueRender(tx as unknown as Database, id, row.videoId);
+      }
       return row;
     });
     if (!result) throw new HTTPException(404, { message: 'Not found' });
     return c.json({ id: result.id, status: result.status });
+  });
+
+  // Everything the editor needs for one clip, in two queries.
+  v1.get('/clips/:id', async (c) => {
+    const id = uuidParam(c.req.param('id'));
+    const [row] = await db
+      .select({ clip: clips, video: videos, segments: transcripts.segments })
+      .from(clips)
+      .innerJoin(videos, eq(videos.id, clips.videoId))
+      .leftJoin(transcripts, eq(transcripts.videoId, videos.id))
+      .where(and(eq(clips.id, id), eq(videos.workspaceId, c.get('workspaceId'))))
+      .limit(1);
+    if (!row) throw new HTTPException(404, { message: 'Not found' });
+    const { clip, video } = row;
+    const start = Number(clip.startSeconds);
+    const end = Number(clip.endSeconds);
+
+    const hookRows = await db
+      .selectDistinct({ hook: clipVersions.hook })
+      .from(clipVersions)
+      .where(and(eq(clipVersions.clipId, id), eq(clipVersions.language, video.language ?? 'hinglish')));
+    const segments = (row.segments ?? []) as { start: number; end: number; text: string }[];
+
+    const out: ClipDetailDto = {
+      id: clip.id,
+      title: clip.title,
+      startSeconds: start,
+      endSeconds: end,
+      score: clip.score,
+      reasons: clip.reasons,
+      format: clip.format,
+      thumbnailUrl: clip.thumbnailKey ? storage.publicUrl(clip.thumbnailKey) : null,
+      status: clip.status,
+      videoId: video.id,
+      videoDurationSeconds: video.durationSeconds === null ? null : Number(video.durationSeconds),
+      previewUrl: video.previewKey ? storage.publicUrl(video.previewKey) : null,
+      edit: clip.edit,
+      renderStatus: clip.renderStatus,
+      renderUrl: clip.renderKey ? storage.publicUrl(clip.renderKey) : null,
+      cropPosition: clip.cropPosition === null ? null : Number(clip.cropPosition),
+      transcript: segments.filter((s) => s.end >= start - 20 && s.start <= end + 20),
+      hooks: hookRows.map((h) => h.hook),
+    };
+    c.header('Cache-Control', 'no-store');
+    return c.json(out);
+  });
+
+  // Save the editor's changes (trim, caption style, hook, follow speaker) and render the result.
+  v1.post('/clips/:id/edit', zValidator('json', ClipEditBody), async (c) => {
+    const id = uuidParam(c.req.param('id'));
+    const body = c.req.valid('json');
+    const workspaceId = c.get('workspaceId');
+    const result = await db.transaction(async (tx) => {
+      const [owned] = await tx
+        .select({ clip: clips, duration: videos.durationSeconds })
+        .from(clips)
+        .innerJoin(videos, eq(videos.id, clips.videoId))
+        .where(and(eq(clips.id, id), eq(videos.workspaceId, workspaceId)))
+        .limit(1);
+      if (!owned) return null;
+      if (owned.duration !== null && body.endSeconds > Number(owned.duration) + 0.05) {
+        throw new HTTPException(400, { message: 'The clip ends after the video does' });
+      }
+      const before = { start: Number(owned.clip.startSeconds), end: Number(owned.clip.endSeconds) };
+      const trimmed = Math.abs(before.start - body.startSeconds) > 0.01 || Math.abs(before.end - body.endSeconds) > 0.01;
+      const [row] = await tx
+        .update(clips)
+        .set({
+          startSeconds: body.startSeconds.toFixed(3),
+          endSeconds: body.endSeconds.toFixed(3),
+          edit: { captionStyle: body.captionStyle, hook: body.hook, autoFollow: body.autoFollow },
+          renderStatus: 'queued',
+          updatedAt: new Date(),
+        })
+        .where(eq(clips.id, id))
+        .returning();
+      if (trimmed) {
+        await tx.insert(feedbackEvents).values({
+          workspaceId,
+          clipId: id,
+          kind: 'trim',
+          detail: { before, after: { start: body.startSeconds, end: body.endSeconds } },
+        });
+      }
+      await enqueueRender(tx as unknown as Database, id, owned.clip.videoId);
+      return row;
+    });
+    if (!result) throw new HTTPException(404, { message: 'Not found' });
+    return c.json({ id: result.id, renderStatus: result.renderStatus }, 202);
   });
 
   // Captions for one clip in one language. A language not written yet is queued once and polled.

@@ -1,0 +1,4 @@
+Noto Sans, Noto Sans Devanagari and Noto Sans Tamil are Copyright The Noto Project Authors
+(https://github.com/notofonts) and licensed under the SIL Open Font License, Version 1.1:
+https://openfontlicense.org
+Bundled here so caption rendering is identical on every machine.

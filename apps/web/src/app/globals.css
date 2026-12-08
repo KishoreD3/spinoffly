@@ -744,3 +744,21 @@ td:last-child { color: var(--secondary); font-size: 12px; }
 .panel-preview { width: 100%; aspect-ratio: 9 / 16; max-height: 360px; margin-bottom: 16px; border-radius: 12px; background: #000; object-fit: cover; }
 .version-hook { margin-top: 10px; color: var(--ink); font-size: 12px; font-weight: 600; }
 .version-skeleton { height: 92px; margin-bottom: 9px; border-radius: 11px; }
+/* Phase 3: real clip editor. */
+.phone-preview video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.hook-overlay { position: absolute; top: 9%; left: 8%; right: 8%; z-index: 2; padding: 8px 10px; border-radius: 6px; background: var(--spark); color: #0e0e11; font: 700 15px/1.25 'Space Grotesk', system-ui, sans-serif; text-align: center; }
+.caption-overlay { z-index: 2; }
+.timeline { padding-top: 4px; }
+.trim-window { position: absolute; top: 4px; height: 52px; border: 3px solid var(--spark); border-radius: 6px; background: rgba(255, 201, 60, .12); pointer-events: none; }
+.trim-note { margin-top: 14px; color: #a1a1aa; font-size: 12px; }
+.trim-note.warn, .render-status.warn { color: var(--orange); }
+.transcript.sentences { display: flex; flex-wrap: wrap; gap: 6px; max-height: 220px; overflow: auto; }
+.transcript.sentences button { min-height: 36px; padding: 6px 10px; border: 1px solid #33333b; border-radius: 8px; background: transparent; color: #a1a1aa; font-size: 12px; text-align: left; }
+.transcript.sentences button.in { border-color: var(--spark); color: #f4f4f5; background: rgba(255, 201, 60, .08); }
+.radio-cards input { flex: 1; min-width: 0; height: 32px; padding: 0 8px; border: 0; background: transparent; color: inherit; }
+.render-status { margin-bottom: 10px; color: #a1a1aa; font-size: 12px; text-align: center; }
+.render-link { margin-bottom: 8px; text-decoration: none; }
+/* Live caption preview: readable at phone-preview size, close to the rendered look. */
+.caption-overlay.live { bottom: 24%; font-size: 17px; letter-spacing: .01em; text-transform: uppercase; text-shadow: 0 2px 0 #000, 0 0 8px rgba(0, 0, 0, .85); }
+.caption-overlay.live.minimal { text-transform: none; }
+.caption-overlay.live.boxed { left: 50%; right: auto; transform: translateX(-50%); padding: 6px 10px; border-radius: 4px; }

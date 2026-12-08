@@ -20,6 +20,15 @@ export const jobStatus = pgEnum('job_status', ['queued', 'running', 'succeeded',
 export const feedbackKind = pgEnum('feedback_kind', ['approve', 'skip', 'restore', 'trim', 'caption_edit']);
 export const planTier = pgEnum('plan_tier', ['creator', 'pro', 'agency']);
 export const subscriptionStatus = pgEnum('subscription_status', ['trialing', 'active', 'past_due', 'cancelled']);
+export const renderStatus = pgEnum('render_status', ['none', 'queued', 'rendering', 'ready', 'failed']);
+
+/** What a creator changed in the editor. Absent fields mean "use the default". */
+export interface ClipEdit {
+  captionStyle?: 'bold' | 'minimal' | 'boxed';
+  /** null = the creator removed the hook title */
+  hook?: string | null;
+  autoFollow?: boolean;
+}
 
 const ts = (name: string) => timestamp(name, { withTimezone: true });
 
@@ -89,6 +98,11 @@ export const clips = pgTable('clips', {
   format: text('format'),
   topic: text('topic'),
   thumbnailKey: text('thumbnail_key'),
+  cropPosition: numeric('crop_position', { precision: 4, scale: 3 }),
+  edit: jsonb('edit').$type<ClipEdit>().notNull().default({}),
+  renderStatus: renderStatus('render_status').notNull().default('none'),
+  renderKey: text('render_key'),
+  renderedAt: ts('rendered_at'),
   status: clipStatus('status').notNull().default('suggested'),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),

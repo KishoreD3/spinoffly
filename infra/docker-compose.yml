@@ -37,6 +37,7 @@ services:
       mc mb --ignore-existing local/spinoffly-media;
       mc anonymous set download local/spinoffly-media/previews;
       mc anonymous set download local/spinoffly-media/thumbnails;
+      mc anonymous set download local/spinoffly-media/renders;
       exit 0;
       "
 

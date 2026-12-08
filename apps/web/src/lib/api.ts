@@ -1,6 +1,8 @@
 import {
   UPLOAD_PART_BYTES,
+  type ClipDetailDto,
   type ClipDto,
+  type ClipEditBody,
   type CreateUploadResponse,
   type Language,
   type VersionsResponse,
@@ -33,6 +35,12 @@ export const api = {
     }),
   versions: (clipId: string, language: Language) =>
     request<VersionsResponse>(`/v1/clips/${clipId}/versions?language=${language}`),
+  clip: (clipId: string) => request<ClipDetailDto>(`/v1/clips/${clipId}`),
+  editClip: (clipId: string, body: ClipEditBody) =>
+    request<{ id: string; renderStatus: ClipDetailDto['renderStatus'] }>(`/v1/clips/${clipId}/edit`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   saveCaption: (versionId: string, caption: string) =>
     request<{ id: string; caption: string }>(`/v1/versions/${versionId}`, {
       method: 'POST',

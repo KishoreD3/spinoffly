@@ -34,8 +34,10 @@ def run_one(conn: psycopg.Connection, ctx: Context, worker_id: str, kinds: list[
         will_retry = queue.fail(conn, job, f"{type(exc).__name__}: {exc}")
         log_event(logging.WARNING, "job failed", job=job.id, kind=job.kind, attempt=job.attempts,
                   retry=will_retry, error=str(exc)[:300])
-        if not will_retry and job.video_id:
-            steps.settle_video(conn, job.video_id)
+        if not will_retry:
+            steps.on_permanent_failure(conn, job)
+            if job.video_id:
+                steps.settle_video(conn, job.video_id)
         return True
     queue.succeed(conn, job, follow_ups)
     if job.video_id:

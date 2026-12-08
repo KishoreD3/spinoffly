@@ -45,6 +45,18 @@ describe('api', () => {
     expect(body.issues.map((i) => i.path).sort()).toEqual(['bytes', 'contentType', 'title']);
   });
 
+  it('rejects clip edits that are too short or too long', async () => {
+    const app = createApp({ db, storage, webOrigin: 'http://localhost:3000', devWorkspaceId: WS });
+    const send = (startSeconds: number, endSeconds: number) =>
+      app.request('/v1/clips/22222222-2222-4222-8222-222222222222/edit', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ startSeconds, endSeconds, captionStyle: 'bold', hook: null, autoFollow: true }),
+      });
+    expect((await send(10, 12)).status).toBe(400);
+    expect((await send(10, 200)).status).toBe(400);
+  });
+
   it('returns 404 for malformed ids', async () => {
     const app = createApp({ db, storage, webOrigin: 'http://localhost:3000', devWorkspaceId: WS });
     const res = await app.request('/v1/videos/not-a-uuid');

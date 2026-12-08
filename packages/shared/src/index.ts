@@ -23,6 +23,7 @@ export const JOB_KINDS = [
   'video.transcribe',
   'video.find_clips',
   'clip.write_versions',
+  'clip.render',
 ] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
@@ -57,6 +58,37 @@ export interface CreateUploadResponse {
   partBytes: number;
   /** Presigned PUT URLs, one per part, in part order. */
   partUrls: string[];
+}
+
+export const MIN_CLIP_SECONDS = 5;
+export const MAX_CLIP_SECONDS = 90;
+
+export const ClipEditBody = z
+  .object({
+    startSeconds: z.number().min(0),
+    endSeconds: z.number().positive(),
+    captionStyle: z.enum(CAPTION_STYLES),
+    /** null = no hook title on the video */
+    hook: z.string().trim().max(80).nullable(),
+    autoFollow: z.boolean(),
+  })
+  .refine((b) => b.endSeconds - b.startSeconds >= MIN_CLIP_SECONDS, { message: `Clips must be at least ${MIN_CLIP_SECONDS} seconds`, path: ['endSeconds'] })
+  .refine((b) => b.endSeconds - b.startSeconds <= MAX_CLIP_SECONDS, { message: `Clips can be at most ${MAX_CLIP_SECONDS} seconds`, path: ['endSeconds'] });
+export type ClipEditBody = z.infer<typeof ClipEditBody>;
+
+export interface ClipDetailDto extends ClipDto {
+  videoId: string;
+  videoDurationSeconds: number | null;
+  previewUrl: string | null;
+  edit: { captionStyle?: 'bold' | 'minimal' | 'boxed'; hook?: string | null; autoFollow?: boolean };
+  renderStatus: 'none' | 'queued' | 'rendering' | 'ready' | 'failed';
+  renderUrl: string | null;
+  /** Where the speaker sits across the frame (0 = left, 1 = right); null = unknown, use centre. */
+  cropPosition: number | null;
+  /** Transcript sentences from 20 s before to 20 s after the clip, for trimming. */
+  transcript: { start: number; end: number; text: string }[];
+  /** Hook suggestions written for this clip. */
+  hooks: string[];
 }
 
 export const CaptionEditBody = z.object({ caption: z.string().trim().min(1).max(2200) });

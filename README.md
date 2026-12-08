@@ -49,11 +49,12 @@ cd workers/media && DATABASE_URL=... pytest -q      # worker, incl. a full pipel
 2. `POST /v1/videos/:id/complete` → finishes the upload and queues `video.probe`, `video.extract_audio`, `video.make_preview`.
 3. `video.extract_audio` → `video.transcribe` (Sarvam batch job, ~10-minute chunks in parallel, word timestamps) → `video.find_clips` (Claude proposes 15–30 moments; the ranker snaps them to sentences, adjusts scores from the creator's own approve/skip history, keeps the best 9 that don't overlap, and makes 9:16 thumbnails) → `clip.write_versions` (hook + caption per platform in the creator's language).
 4. Each step queues the next in the same transaction as it finishes. A Postgres trigger `NOTIFY`s idle workers, which claim jobs with `FOR UPDATE SKIP LOCKED`. Failures retry 3 times with backoff; stale locks are recovered.
-5. Another language is written only when the creator taps it (`GET /v1/clips/:id/versions?language=tamil` queues it once; the UI polls).
+5. Approving a clip, or saving it in the editor, queues `clip.render`: faces are sampled at 2 fps and smoothed into steady shots, the 9:16 crop follows the speaker, captions are burned in with libass (bold, minimal or boxed; the spoken word highlighted; Noto fonts for Latin, Devanagari and Tamil), the hook shows for 3 s, audio is normalised to -14 LUFS, and a 1080×1920 MP4 lands in `renders/`.
+6. Another language is written only when the creator taps it (`GET /v1/clips/:id/versions?language=tamil` queues it once; the UI polls).
 
 FFmpeg reads sources from presigned URLs, so workers never download whole files. A worker without `SARVAM_API_KEY` or `ANTHROPIC_API_KEY` leaves those steps queued for a worker that has the key, instead of failing them.
 
-Storage: `previews/` and `thumbnails/` must be publicly readable (through the CDN in production); `sources/`, `audio/` and `transcripts/` stay private.
+Storage: `previews/`, `thumbnails/` and `renders/` must be publicly readable (through the CDN in production); `sources/`, `audio/` and `transcripts/` stay private.
 
 ## Phases
 
@@ -61,8 +62,8 @@ Storage: `previews/` and `thumbnails/` must be publicly readable (through the CD
 | --- | --- | --- |
 | 1 | Foundation: monorepo, schema, API, upload pipeline, worker, all screens | Done |
 | 2 | Transcription (Sarvam), clip finding and ranking (Claude), captions in 4 languages, Upload and Clip Picker wired to the API | Done (add API keys to go live) |
-| 3 | Clip editor, face-tracked 9:16 render with burned-in captions | Next |
-| 4 | Publishing via posting service, calendar, scheduler | |
+| 3 | Clip editor (trim, caption style, hook, follow speaker), face-tracked 9:16 render with burned-in captions | Done |
+| 4 | Publishing via posting service, calendar, scheduler | Next |
 | 5 | Sign-in (Better Auth), Razorpay billing, usage limits, beta | |
 
 Architecture and tech stack decisions: see the "Spinoffly — Architecture & Tech Stack" doc.

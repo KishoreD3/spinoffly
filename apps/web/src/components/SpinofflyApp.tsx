@@ -32,7 +32,7 @@ type Screen = 'dashboard' | 'onboarding' | 'upload' | 'clips' | 'editor' | 'publ
 type IconName =
   | 'loop' | 'dashboard' | 'upload' | 'clips' | 'calendar' | 'chart' | 'bulb' | 'settings'
   | 'youtube' | 'instagram' | 'tiktok' | 'linkedin' | 'check' | 'chevron' | 'edit' | 'play'
-  | 'clock' | 'more' | 'trash' | 'link' | 'spark' | 'close' | 'arrow';
+  | 'clock' | 'more' | 'trash' | 'link' | 'spark' | 'close' | 'arrow' | 'pause';
 
 const ICONS: Record<IconName, ReactNode> = {
   loop: <><path d="M7 7h9.5a4.5 4.5 0 0 1 0 9H8" /><path d="m10 19-3-3 3-3M17 5l-3 2 3 2" /></>,
@@ -58,6 +58,7 @@ const ICONS: Record<IconName, ReactNode> = {
   spark: <path d="m12 2 1.5 6.5L20 10l-6.5 1.5L12 18l-1.5-6.5L4 10l6.5-1.5L12 2Z" />,
   close: <path d="m6 6 12 12M18 6 6 18" />,
   arrow: <path d="M5 12h14m-5-5 5 5-5 5" />,
+  pause: <path d="M9 6v12M15 6v12" />,
 };
 
 function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
@@ -363,7 +364,7 @@ function useVersions(clipId: string | undefined, demo: boolean, language: Langua
   return [state, setState] as const;
 }
 
-function ClipPicker({ setScreen, demoLoading = false, videoId }: { setScreen: (s: Screen) => void; demoLoading?: boolean; videoId: string | null }) {
+function ClipPicker({ setScreen, demoLoading = false, videoId, onEdit }: { setScreen: (s: Screen) => void; demoLoading?: boolean; videoId: string | null; onEdit: (clipId: string | null) => void }) {
   const [{ loading, video, clips }, setClipsState] = useClips(videoId);
   const [selected, setSelected] = useState<string | null>(null);
   const [languageLabel, setLanguageLabel] = useState('Hinglish');
@@ -421,7 +422,7 @@ function ClipPicker({ setScreen, demoLoading = false, videoId }: { setScreen: (s
 
   return <div>
     <PageTitle eyebrow={eyebrow} title={<>{clips.length} clips found. Ranked for your audience, not for “virality”.</>} action={<Badge tone="blue"><Icon name="spark" size={14} /> {isDemo ? 'Sample clips' : 'Ranked with your history'}</Badge>} />
-    <div className="picker-layout"><section className="clip-list">{shown.map(clip => clip.status === 'skipped' ? <div className="skipped-row" key={clip.id}><span>“{clip.title}” skipped</span><button onClick={() => act(clip, 'restore', 'Clip restored')}>Undo</button></div> : <ClipCard key={clip.id} clip={clip} selected={current?.id === clip.id} approved={clip.status === 'approved'} onSelect={() => setSelected(clip.id)} onApprove={() => act(clip, 'approve', 'Clip approved')} onSkip={() => act(clip, 'skip', 'Clip skipped')} onTrim={() => setScreen('editor')} />)}{!expanded && below > 0 && <button className="more-clips" onClick={() => setExpanded(true)}>+ {below} more clips <Icon name="chevron" size={16} /></button>}</section>
+    <div className="picker-layout"><section className="clip-list">{shown.map(clip => clip.status === 'skipped' ? <div className="skipped-row" key={clip.id}><span>“{clip.title}” skipped</span><button onClick={() => act(clip, 'restore', 'Clip restored')}>Undo</button></div> : <ClipCard key={clip.id} clip={clip} selected={current?.id === clip.id} approved={clip.status === 'approved'} onSelect={() => setSelected(clip.id)} onApprove={() => act(clip, 'approve', 'Clip approved')} onSkip={() => act(clip, 'skip', 'Clip skipped')} onTrim={() => { onEdit(clip.demo ? null : clip.id); setScreen('editor'); }} />)}{!expanded && below > 0 && <button className="more-clips" onClick={() => setExpanded(true)}>+ {below} more clips <Icon name="chevron" size={16} /></button>}</section>
       <aside className="versions-panel">
         {video?.previewUrl && current?.start !== undefined && <video key={current.id} className="panel-preview" src={`${video.previewUrl}#t=${current.start},${current.end}`} poster={current.thumbnail} controls playsInline preload="none" />}
         <div className="panel-top"><div><p className="eyebrow">SELECTED CLIP</p><h2>One clip, three native versions</h2></div><LanguagePills selected={languageLabel} onSelect={setLanguageLabel} /></div>
@@ -431,7 +432,7 @@ function ClipPicker({ setScreen, demoLoading = false, videoId }: { setScreen: (s
   </div>;
 }
 
-function ClipEditor({ setScreen }: { setScreen: (s: Screen) => void }) {
+function DemoClipEditor({ setScreen }: { setScreen: (s: Screen) => void }) {
   const [tab, setTab] = useState('Captions');
   const [style, setStyle] = useState('Bold');
   const [hook, setHook] = useState(0);
@@ -448,6 +449,125 @@ function ClipEditor({ setScreen }: { setScreen: (s: Screen) => void }) {
   return <div><PageTitle eyebrow="EDIT CLIP · 1 OF 9" title="Kya aapko pata hai brands kitna pay karte hain?" action={<Button variant="secondary" onClick={() => setScreen('clips')}>Back to Clip Picker</Button>} />
     <div className="editor-layout"><section className="preview-area"><div className="phone-preview clip-1"><img src="/images/creator-1.webp" alt="" width={480} height={860} decoding="async" /><span className="phone-shade" /><div className={`caption-overlay ${style.toLowerCase()}`}>{editorCaptions[language]}</div><button className="preview-play" aria-label="Play preview"><Icon name="play" size={24} /></button><span className="preview-time">00:{String(trimStart).padStart(2, '0')} – 00:{String(trimEnd).padStart(2, '0')}</span></div><div className="timeline"><div className="timeline-film">{Array.from({ length: 12 }).map((_, i) => <span key={i} />)}</div><div className="trim-range"><input aria-label="Trim start" type="range" min="0" max="40" value={trimStart} onChange={e => setTrimStart(Math.min(Number(e.target.value), trimEnd - 2))} /><input aria-label="Trim end" type="range" min="2" max="42" value={trimEnd} onChange={e => setTrimEnd(Math.max(Number(e.target.value), trimStart + 2))} /></div><div className="transcript"><span>Kya aapko pata hai</span> <mark>brands kitna pay karte hain?</mark> Maine jab exact rate calculate kiya…</div></div></section>
       <aside className="editor-panel"><div className="tabs" role="tablist">{['Captions', 'Hook', 'Crop'].map(t => <button role="tab" aria-selected={tab === t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)} key={t}>{t}</button>)}</div>{tab === 'Captions' && <><p className="field-label">STYLE</p><div className="style-options">{['Bold', 'Minimal', 'Boxed'].map(s => <button className={style === s ? 'active' : ''} onClick={() => setStyle(s)} key={s}><span className={`caption-demo ${s.toLowerCase()}`}>Aa</span>{s}</button>)}</div><p className="field-label">LANGUAGE</p><LanguagePills selected={language} onSelect={setLanguage} /></>}{tab === 'Hook' && <><p className="field-label">CHOOSE AN OPENING HOOK</p><div className="radio-cards">{['Brands aapko kam pay kar rahe hain?', 'The rate math no creator teaches you', 'I tripled my brand rate with one formula'].map((h, i) => <button className={hook === i ? 'active' : ''} onClick={() => setHook(i)} key={h}><span className="radio" />{h}</button>)}<button className={hook === 3 ? 'active' : ''} onClick={() => setHook(3)}><span className="radio" />Write my own</button></div></>}{tab === 'Crop' && <div className="toggle-row"><div><strong>Auto-follow speaker</strong><p>Keep the active speaker centred in 9:16.</p></div><button className={`switch ${follow ? 'on' : ''}`} role="switch" aria-checked={follow} onClick={() => setFollow(!follow)} aria-label="Toggle auto-follow speaker"><span /></button></div>}<div className="editor-save"><Button className="full-button" onClick={() => setScreen('clips')}>Save changes</Button></div></aside></div>
+  </div>;
+}
+
+
+const STYLE_LABELS = ['Bold', 'Minimal', 'Boxed'] as const;
+const fmtTime = (s: number) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, '0')}`;
+
+/** The real editor: trims by sentence or slider, previews captions and hook live, renders on save. */
+function ClipEditor({ clipId, setScreen }: { clipId: string | null; setScreen: (s: Screen) => void }) {
+  const [detail, setDetail] = useState<import('@spinoffly/shared').ClipDetailDto | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [tab, setTab] = useState('Captions');
+  const [range, setRange] = useState<[number, number]>([0, 0]);
+  const [style, setStyle] = useState<'bold' | 'minimal' | 'boxed'>('bold');
+  const [hook, setHook] = useState<string | null>(null);
+  const [customHook, setCustomHook] = useState('');
+  const [follow, setFollow] = useState(true);
+  const [now, setNow] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [saving, setSaving] = useState<'idle' | 'saving' | 'rendering' | 'done' | 'error'>('idle');
+  const [message, setMessage] = useState('');
+  const video = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    if (!clipId) return;
+    let live = true;
+    api.clip(clipId).then(d => {
+      if (!live) return;
+      setDetail(d);
+      setRange([d.startSeconds, d.endSeconds]);
+      setStyle(d.edit.captionStyle ?? 'bold');
+      setHook(d.edit.hook !== undefined ? d.edit.hook : d.hooks[0] ?? null);
+      setFollow(d.edit.autoFollow ?? true);
+      setNow(d.startSeconds);
+      if (d.renderStatus === 'ready') setSaving('done');
+    }).catch(() => live && setFailed(true));
+    return () => { live = false; };
+  }, [clipId]);
+
+  if (!clipId || failed) return <DemoClipEditor setScreen={setScreen} />;
+  if (!detail) return <Skeleton type="clips" />;
+
+  const [start, end] = range;
+  const duration = detail.videoDurationSeconds ?? detail.endSeconds + 20;
+  const winStart = Math.max(0, detail.startSeconds - 20);
+  const winEnd = Math.min(duration, detail.endSeconds + 20);
+  const length = end - start;
+  const tooShort = length < 5;
+  const tooLong = length > 90;
+  const pct = (t: number) => `${((t - winStart) / (winEnd - winStart)) * 100}%`;
+  const spoken = detail.transcript.find(s => now >= s.start && now <= s.end)?.text ?? '';
+  const showHook = hook && now - start < 3;
+
+  const setStart = (v: number) => setRange(([, e]) => [Math.min(v, e - 5), e]);
+  const setEnd = (v: number) => setRange(([s]) => [s, Math.max(v, s + 5)]);
+  const togglePlay = () => {
+    const el = video.current;
+    if (!el) return;
+    if (el.paused) { if (el.currentTime < start || el.currentTime >= end) el.currentTime = start; el.play(); } else el.pause();
+  };
+  const onTime = () => {
+    const el = video.current;
+    if (!el) return;
+    if (el.currentTime >= end) { el.pause(); el.currentTime = start; }
+    setNow(el.currentTime);
+  };
+  const pickSentence = (seg: { start: number; end: number }) => {
+    if (seg.start < (start + end) / 2) setStart(seg.start); else setEnd(seg.end);
+  };
+
+  const save = async () => {
+    setSaving('saving');
+    setMessage('');
+    try {
+      await api.editClip(detail.id, { startSeconds: start, endSeconds: end, captionStyle: style, hook, autoFollow: follow });
+      setSaving('rendering');
+      for (let i = 0; i < 150; i++) {
+        await new Promise(r => setTimeout(r, 2000));
+        const d = await api.clip(detail.id);
+        if (d.renderStatus === 'ready') { setDetail(d); setSaving('done'); return; }
+        if (d.renderStatus === 'failed') { setSaving('error'); setMessage('The render failed. Try again in a minute.'); return; }
+      }
+      setSaving('error'); setMessage('Still rendering. Check back shortly.');
+    } catch (err) {
+      setSaving('error'); setMessage(err instanceof Error ? err.message : 'Could not save');
+    }
+  };
+
+  return <div><PageTitle eyebrow={`EDIT CLIP · ${fmtTime(start)}–${fmtTime(end)} · ${length.toFixed(1)} s`} title={detail.title} action={<Button variant="secondary" onClick={() => setScreen('clips')}>Back to Clip Picker</Button>} />
+    <div className="editor-layout"><section className="preview-area">
+      <div className="phone-preview">
+        {detail.previewUrl ? <video ref={video} src={detail.previewUrl} poster={detail.thumbnailUrl ?? undefined} style={{ objectPosition: `${(detail.cropPosition ?? 0.5) * 100}% 50%` }} playsInline preload="metadata" onTimeUpdate={onTime} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onLoadedMetadata={() => { if (video.current) video.current.currentTime = start; }} /> : detail.thumbnailUrl && <img src={detail.thumbnailUrl} alt="" />}
+        {showHook && <div className="hook-overlay">{hook}</div>}
+        {spoken && <div className={`caption-overlay live ${style}`}>{spoken.split(' ').slice(0, 3).join(' ')}</div>}
+        <button className="preview-play" aria-label={playing ? 'Pause preview' : 'Play preview'} onClick={togglePlay}><Icon name={playing ? 'pause' : 'play'} size={24} /></button>
+        <span className="preview-time">{fmtTime(Math.max(0, now - start))} / {fmtTime(length)}</span>
+      </div>
+      <div className="timeline">
+        <div className="timeline-film">{Array.from({ length: 12 }).map((_, i) => <span key={i} />)}</div>
+        <div className="trim-window" style={{ left: pct(start), width: `calc(${pct(end)} - ${pct(start)})` }} />
+        <div className="trim-range">
+          <input aria-label="Clip start" type="range" min={winStart} max={winEnd} step={0.1} value={start} onChange={e => setStart(Number(e.target.value))} />
+          <input aria-label="Clip end" type="range" min={winStart} max={winEnd} step={0.1} value={end} onChange={e => setEnd(Number(e.target.value))} />
+        </div>
+        <p className={`trim-note ${tooShort || tooLong ? 'warn' : ''}`}>{tooShort ? 'Clips must be at least 5 seconds' : tooLong ? 'Clips can be at most 90 seconds' : 'Tap a sentence below to start or end the clip there.'}</p>
+        <div className="transcript sentences">{detail.transcript.map(seg => <button key={seg.start} className={seg.start >= start - 0.3 && seg.end <= end + 0.3 ? 'in' : ''} onClick={() => pickSentence(seg)}>{seg.text}</button>)}</div>
+      </div>
+    </section>
+      <aside className="editor-panel"><div className="tabs" role="tablist">{['Captions', 'Hook', 'Crop'].map(t => <button role="tab" aria-selected={tab === t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)} key={t}>{t}</button>)}</div>
+        {tab === 'Captions' && <><p className="field-label">STYLE</p><div className="style-options">{STYLE_LABELS.map(label => { const v = label.toLowerCase() as typeof style; return <button className={style === v ? 'active' : ''} aria-pressed={style === v} onClick={() => setStyle(v)} key={label}><span className={`caption-demo ${v}`}>Aa</span>{label}</button>; })}</div><p className="helper">Captions follow the speech, word by word, in the language spoken.</p></>}
+        {tab === 'Hook' && <><p className="field-label">OPENING HOOK · FIRST 3 SECONDS</p><div className="radio-cards">{detail.hooks.map(h => <button className={hook === h ? 'active' : ''} onClick={() => setHook(h)} key={h}><span className="radio" />{h}</button>)}<button className={hook !== null && !detail.hooks.includes(hook) ? 'active' : ''} onClick={() => setHook(customHook || ' ')}><span className="radio" /><input aria-label="Write your own hook" placeholder="Write my own" value={customHook} maxLength={80} onChange={e => { setCustomHook(e.target.value); setHook(e.target.value || ' '); }} /></button><button className={hook === null ? 'active' : ''} onClick={() => setHook(null)}><span className="radio" />No hook</button></div></>}
+        {tab === 'Crop' && <div className="toggle-row"><div><strong>Follow the speaker</strong><p>Keeps the person talking in frame, cutting when they move.</p></div><button className={`switch ${follow ? 'on' : ''}`} role="switch" aria-checked={follow} onClick={() => setFollow(!follow)} aria-label="Follow the speaker"><span /></button></div>}
+        <div className="editor-save">
+          {saving === 'done' && detail.renderUrl && <a className="btn btn-secondary full-button render-link" href={detail.renderUrl} download><Icon name="arrow" size={17} /><span>Download final clip</span></a>}
+          {saving === 'rendering' && <p className="render-status">Rendering 1080×1920 with captions…</p>}
+          {saving === 'error' && <p className="render-status warn">{message}</p>}
+          <Button className="full-button" onClick={save}>{saving === 'saving' ? 'Saving…' : saving === 'rendering' ? 'Rendering…' : saving === 'done' ? 'Save & re-render' : 'Save & render'}</Button>
+        </div>
+      </aside></div>
   </div>;
 }
 
@@ -530,6 +650,7 @@ export default function SpinofflyApp() {
   const [globalToast, setGlobalToast] = useState('');
   const [demoState, setDemoState] = useState('');
   const [videoId, setVideoId] = useState<string | null>(null);
+  const [editClipId, setEditClipId] = useState<string | null>(null);
   useEffect(() => { setVideoId(recallVideo()); }, []);
   const onVideo = (id: string) => { rememberVideo(id); setVideoId(id); };
   const navigate = (destination: Screen) => { setDemoState(''); setScreen(destination); };
@@ -538,8 +659,8 @@ export default function SpinofflyApp() {
     dashboard: <Dashboard setScreen={navigate} demoEmpty={demoState === 'empty'} />,
     onboarding: <Onboarding setScreen={navigate} />,
     upload: <Upload setScreen={navigate} notify={setGlobalToast} onVideo={onVideo} />,
-    clips: <ClipPicker setScreen={navigate} demoLoading={demoState === 'loading'} videoId={videoId} />,
-    editor: <ClipEditor setScreen={navigate} />,
+    clips: <ClipPicker setScreen={navigate} demoLoading={demoState === 'loading'} videoId={videoId} onEdit={setEditClipId} />,
+    editor: <ClipEditor clipId={editClipId} setScreen={navigate} />,
     publish: <Publish setScreen={navigate} demoEmpty={demoState === 'empty'} />,
     debrief: <Debrief setScreen={navigate} demoState={demoState === 'loading' ? 'loading' : demoState === 'empty' ? 'empty' : 'full'} />,
     ideas: <Ideas setScreen={navigate} />,

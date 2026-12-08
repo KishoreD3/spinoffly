@@ -44,6 +44,10 @@ class LocalStorage:
         self.uploaded[key] = content_type
         self.sources[key] = dest
 
+    def get_bytes(self, key: str) -> bytes:
+        with open(self.sources[key], "rb") as fh:
+            return fh.read()
+
 
 @pytest.fixture(scope="session")
 def long_video(tmp_path_factory) -> str:

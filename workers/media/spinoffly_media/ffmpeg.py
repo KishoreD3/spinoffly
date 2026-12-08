@@ -60,14 +60,41 @@ def segment_audio(source: str, pattern: str, seconds: int) -> None:
     ])
 
 
-def frame_webp(source: str, at_seconds: float, dest: str, width: int = 480) -> None:
-    """One frame as a small 9:16 WebP thumbnail (centre crop; Phase 3 adds face tracking).
+def frame_webp(source: str, at_seconds: float, dest: str, width: int = 480, crop_position: float = 0.5) -> None:
+    """One frame as a small 9:16 WebP thumbnail, framed on the speaker (crop_position 0 = left, 1 = right).
     Seeking before -i reads only the bytes needed for that frame."""
-    crop = "crop='min(iw,ih*9/16)':'min(ih,iw*16/9)'"
+    cw, ch = "min(iw,ih*9/16)", "min(ih,iw*16/9)"
+    crop = f"crop='{cw}':'{ch}':'(iw-{cw})*{crop_position:.3f}':'(ih-{ch})/2'"
     _run([
         "ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{at_seconds:.3f}", "-i", source,
         "-frames:v", "1", "-vf", f"{crop},scale={width}:-2", "-c:v", "libwebp", "-quality", "72", dest,
     ])
+
+
+def _filter_path(path: str) -> str:
+    """Escape a file path for use inside an FFmpeg filter argument."""
+    return path.replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+
+
+def render_vertical(
+    source: str, start: float, duration: float, crop_w: int, crop_h: int, crop_y: int, crop_x_expr: str,
+    ass_path: str, fonts_dir: str, dest: str, has_audio: bool = True,
+) -> None:
+    """Final 1080x1920 clip: speaker-following crop, burned-in captions, loudness evened to -14 LUFS.
+    -ss before -i seeks by keyframe then decodes only the clip's seconds."""
+    vf = (
+        f"crop=w={crop_w}:h={crop_h}:x='{crop_x_expr}':y={crop_y},"
+        "scale=1080:1920:flags=lanczos,setsar=1,"
+        f"subtitles=filename='{_filter_path(ass_path)}':fontsdir='{_filter_path(fonts_dir)}'"
+    )
+    args = ["ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", source,
+            "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-r", "30"]
+    if has_audio:
+        args += ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-c:a", "aac", "-b:a", "160k", "-ar", "48000"]
+    else:
+        args += ["-an"]
+    _run(args + ["-movflags", "+faststart", dest])
 
 
 def make_preview(source: str, dest: str) -> None:

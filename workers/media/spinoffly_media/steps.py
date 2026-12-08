@@ -172,20 +172,29 @@ def find_clips(conn: psycopg.Connection, ctx: Context, job: Job) -> FollowUps | 
         ids.append(str(row[0]))
     conn.commit()
 
-    source = ctx.storage.presigned_get(v["source_key"])
+    from . import facetrack
 
-    def thumb(args: tuple[str, ranking.RankedClip]) -> tuple[str, str]:
+    source = ctx.storage.presigned_get(v["source_key"])
+    dims = conn.execute("SELECT width, height FROM videos WHERE id = %s", (video_id,)).fetchone()
+    src_w, src_h = (dims[0], dims[1]) if dims and dims[0] else (lambda i: (i.width or 1920, i.height or 1080))(ffmpeg.probe(source))
+
+    def thumb(args: tuple[str, ranking.RankedClip]) -> tuple[str, str, float]:
         clip_id, clip = args
         key = f"thumbnails/{v['workspace_id']}/{clip_id}.webp"
+        # Frame on the speaker over the clip's first 3 seconds, like the final render will.
+        try:
+            position = facetrack.crop_position(source, clip.start, min(3.0, clip.end - clip.start), src_w, src_h)
+        except Exception:  # noqa: BLE001 - framing is a nicety; fall back to centre
+            position = 0.5
         with tempfile.TemporaryDirectory() as tmp:
             out = os.path.join(tmp, "t.webp")
-            ffmpeg.frame_webp(source, min(clip.start + 1.0, clip.end), out)
+            ffmpeg.frame_webp(source, min(clip.start + 1.0, clip.end), out, crop_position=position)
             ctx.storage.upload(out, key, "image/webp")
-        return clip_id, key
+        return clip_id, key, position
 
     with ThreadPoolExecutor(max_workers=ctx.thumb_workers) as pool:
-        for clip_id, key in pool.map(thumb, zip(ids, ranked)):
-            conn.execute("UPDATE clips SET thumbnail_key = %s WHERE id = %s", (key, clip_id))
+        for clip_id, key, position in pool.map(thumb, zip(ids, ranked)):
+            conn.execute("UPDATE clips SET thumbnail_key = %s, crop_position = %s WHERE id = %s", (key, position, clip_id))
     conn.commit()
     return [("clip.write_versions", {"videoId": video_id, "language": v["language"]})]
 
@@ -233,7 +242,83 @@ def write_versions(conn: psycopg.Connection, ctx: Context, job: Job) -> FollowUp
     return None
 
 
+# ---------- Phase 3: final render ----------
+
+FONTS_DIR = os.path.join(os.path.dirname(__file__), "fonts")
+
+
+def render_clip(conn: psycopg.Connection, ctx: Context, job: Job) -> FollowUps | None:
+    """1080x1920 MP4 of one clip, using the creator's latest edits (trim, caption style, hook, follow speaker)."""
+    from . import captions, facetrack
+
+    clip_id = job.payload["clipId"]
+    row = conn.execute(
+        """SELECT c.video_id, c.start_seconds, c.end_seconds, c.edit, v.workspace_id, v.source_key,
+                  v.width, v.height, coalesce(v.language, w.default_language), t.words_key
+             FROM clips c JOIN videos v ON v.id = c.video_id JOIN workspaces w ON w.id = v.workspace_id
+             LEFT JOIN transcripts t ON t.video_id = v.id
+            WHERE c.id = %s""",
+        (clip_id,),
+    ).fetchone()
+    if row is None:
+        raise LookupError(f"clip {clip_id} not found")
+    video_id, start, end, edit, workspace_id, source_key, src_w, src_h, language, words_key = row
+    start, end, edit = float(start), float(end), edit or {}
+    conn.execute("UPDATE clips SET render_status = 'rendering', updated_at = now() WHERE id = %s", (clip_id,))
+    conn.commit()
+
+    words: list[transcribe.Word] = []
+    if words_key:
+        for w in json.loads(ctx.storage.get_bytes(words_key)):
+            if w["s"] >= start - 0.05 and w["e"] <= end + 0.05:
+                words.append(transcribe.Word(w["t"], round(w["s"] - start, 3), round(w["e"] - start, 3)))
+
+    hook = edit.get("hook")  # explicit null in the edit = the creator removed the hook
+    if "hook" not in edit:  # never edited: use the Instagram hook written for this clip
+        found = conn.execute(
+            "SELECT hook FROM clip_versions WHERE clip_id = %s AND language = %s ORDER BY platform = 'instagram' DESC LIMIT 1",
+            (clip_id, language),
+        ).fetchone()
+        hook = found[0] if found else None
+
+    source = ctx.storage.presigned_get(source_key)
+    if not src_w or not src_h:
+        info = ffmpeg.probe(source)
+        src_w, src_h = info.width or 1920, info.height or 1080
+    duration = round(end - start, 3)
+    cw, ch, cy = facetrack.crop_box(src_w, src_h)
+    if edit.get("autoFollow", True):
+        shots = facetrack.plan_shots(facetrack.sample_face_centres(source, start, duration, src_w, src_h), src_w, src_h)
+    else:
+        shots = [facetrack.Shot(0.0, (src_w - cw) // 2 // 2 * 2)]
+
+    key = f"renders/{workspace_id}/{clip_id}-{job.id[:8]}.mp4"
+    with tempfile.TemporaryDirectory() as tmp:
+        ass = os.path.join(tmp, "captions.ass")
+        with open(ass, "w", encoding="utf-8") as fh:
+            fh.write(captions.build_ass(words, edit.get("captionStyle", "bold"), hook, duration))
+        out = os.path.join(tmp, "clip.mp4")
+        has_audio = ffmpeg.probe(source).has_audio
+        ffmpeg.render_vertical(source, start, duration, cw, ch, cy, facetrack.crop_x_expression(shots),
+                               ass, FONTS_DIR, out, has_audio)
+        ctx.storage.upload(out, key, "video/mp4")
+    conn.execute(
+        "UPDATE clips SET render_status = 'ready', render_key = %s, rendered_at = now(), updated_at = now() WHERE id = %s",
+        (key, clip_id),
+    )
+    conn.commit()
+    return None
+
+
+def on_permanent_failure(conn: psycopg.Connection, job: Job) -> None:
+    """Make a failure visible where the creator looks for it."""
+    if job.kind == "clip.render" and job.payload.get("clipId"):
+        conn.execute("UPDATE clips SET render_status = 'failed', updated_at = now() WHERE id = %s", (job.payload["clipId"],))
+        conn.commit()
+
+
 HANDLERS: dict[str, Handler] = {
+    "clip.render": render_clip,
     "video.probe": probe,
     "video.extract_audio": extract_audio,
     "video.make_preview": make_preview,
