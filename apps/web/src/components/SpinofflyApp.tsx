@@ -2,7 +2,30 @@
 
 // Ported from the Figma Make prototype (AI Creator Producer Dashboard). Screens use sample data in Phase 1;
 // Phase 2 replaces the sample constants with data from `@/lib/api`, screen by screen.
-import { useEffect, useState, type ReactNode } from 'react';
+import { PIPELINE_STEPS, type ClipDto, type ClipVersionDto, type Language, type VideoDto } from '@spinoffly/shared';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { api, uploadVideo } from '@/lib/api';
+
+/** UI language labels -> API language codes. */
+const LANGUAGE_CODES: Record<string, Language> = { English: 'english', Hinglish: 'hinglish', 'हिन्दी': 'hindi', Tamil: 'tamil' };
+const LANGUAGE_LABELS: Record<string, string> = { english: 'English', hinglish: 'Hinglish', hindi: 'हिन्दी', tamil: 'Tamil' };
+
+const VIDEO_KEY = 'spinoffly.videoId';
+const rememberVideo = (id: string) => { try { localStorage.setItem(VIDEO_KEY, id); } catch { /* storage unavailable */ } };
+const recallVideo = () => { try { return localStorage.getItem(VIDEO_KEY); } catch { return null; } };
+
+const fmtDuration = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`;
+
+/** What a clip card shows, whether the clip came from the API or the demo data. */
+type UiClip = {
+  id: string; rank: number; title: string; score: number; duration: string; reason: string;
+  thumbnail?: string; start?: number; end?: number; status: 'suggested' | 'approved' | 'skipped'; demo?: boolean;
+};
+
+const toUiClip = (c: ClipDto, i: number): UiClip => ({
+  id: c.id, rank: i + 1, title: c.title, score: c.score, duration: fmtDuration(c.endSeconds - c.startSeconds),
+  reason: c.reasons.join(' · '), thumbnail: c.thumbnailUrl ?? undefined, start: c.startSeconds, end: c.endSeconds, status: c.status,
+});
 
 type Screen = 'dashboard' | 'onboarding' | 'upload' | 'clips' | 'editor' | 'publish' | 'debrief' | 'ideas' | 'settings';
 
@@ -130,24 +153,25 @@ const platformTimes = [
   { platform: 'LinkedIn', time: 'Thu 9:00 am' },
 ];
 
-function VideoThumb({ duration, rank, wide = false, clip = 1, fit }: { duration?: string; rank?: number; wide?: boolean; clip?: number; fit?: number }) {
+function VideoThumb({ duration, rank, wide = false, clip = 1, fit, src, caption }: { duration?: string; rank?: number; wide?: boolean; clip?: number; fit?: number; src?: string; caption?: string }) {
   const captions = ['RATE MATH', 'INVOICE STORY', 'DAILY APPS'];
   const n = ((clip - 1) % 3) + 1;
-  return <div className={`video-thumb clip-${n} ${wide ? 'wide' : ''}`}><img src={`/images/creator-${n}.webp`} alt="" width={480} height={860} loading="lazy" decoding="async" /><span className="thumb-shade" /><strong className="thumb-caption">{captions[n - 1]}</strong>{rank && <span className="rank">#{rank}</span>}{fit !== undefined && <span className={`thumb-fit ${fit < 70 ? 'weak' : ''}`}>{fit} fit</span>}<span className="play-dot"><Icon name="play" size={17} /></span>{duration && <span className="duration">{duration}</span>}</div>;
+  return <div className={`video-thumb clip-${n} ${wide ? 'wide' : ''}`}><img src={src ?? `/images/creator-${n}.webp`} alt="" width={480} height={860} loading="lazy" decoding="async" /><span className="thumb-shade" />{(caption ?? (src ? undefined : captions[n - 1])) && <strong className="thumb-caption">{caption ?? captions[n - 1]}</strong>}{rank && <span className="rank">#{rank}</span>}{fit !== undefined && <span className={`thumb-fit ${fit < 70 ? 'weak' : ''}`}>{fit} fit</span>}<span className="play-dot"><Icon name="play" size={17} /></span>{duration && <span className="duration">{duration}</span>}</div>;
 }
 
 function ClipCard({ clip, selected, approved, onSelect, onApprove, onSkip, onTrim }: {
-  clip: typeof clipData[number]; selected: boolean; approved: boolean; onSelect: () => void; onApprove: () => void; onSkip: () => void; onTrim: () => void;
+  clip: UiClip; selected: boolean; approved: boolean; onSelect: () => void; onApprove: () => void; onSkip: () => void; onTrim: () => void;
 }) {
+  const weak = clip.score < 50;
   return <article className={`clip-card ${selected ? 'selected' : ''} ${approved ? 'approved just-approved' : ''}`}>
     <button className="clip-select" onClick={onSelect} aria-label={`Select clip: ${clip.title}`} aria-pressed={selected}>
-      <VideoThumb duration={clip.duration} rank={clip.id} clip={clip.id} fit={clip.score} />
+      <VideoThumb duration={clip.duration} rank={clip.rank} clip={clip.rank} fit={clip.score} src={clip.thumbnail} />
       <div className="clip-info">
         <div className="clip-top"><h3>“{clip.title}”</h3></div>
         <p className="reason">{clip.reason}</p>
       </div></button>
     <div className="clip-actions">
-      {approved ? <span className="approved-badge"><span><Icon name="check" size={13} /></span>Approved</span> : <span className="approve-wrap"><button className="clip-icon-action approve" onClick={onApprove} aria-label={clip.id === 3 ? 'Approve anyway' : 'Approve'} title={clip.id === 3 ? 'Approve anyway' : 'Approve'}><Icon name="check" size={18} /></button></span>}
+      {approved ? <span className="approved-badge"><span><Icon name="check" size={13} /></span>Approved</span> : <span className="approve-wrap"><button className="clip-icon-action approve" onClick={onApprove} aria-label={weak ? 'Approve anyway' : 'Approve'} title={weak ? 'Approve anyway' : 'Approve'}><Icon name="check" size={18} /></button></span>}
       {approved && <span className="burst">{Array.from({ length: 9 }).map((_, i) => <i className={`burst-dot dot-${i + 1}`} key={i} />)}</span>}
       <button className="clip-icon-action" onClick={onSkip} aria-label="Skip" title="Skip"><Icon name="close" size={18} /></button>
       <button className="clip-icon-action" onClick={onTrim} aria-label="Trim" title="Trim"><Icon name="edit" size={18} /></button>
@@ -155,12 +179,20 @@ function ClipCard({ clip, selected, approved, onSelect, onApprove, onSkip, onTri
   </article>;
 }
 
-function PlatformVersionCard({ item }: { item: { platform: string; time: string; caption: string } }) {
+function PlatformVersionCard({ item, onSave }: { item: { platform: string; time: string; caption: string; hook?: string }; onSave?: (caption: string) => Promise<void> }) {
   const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [caption, setCaption] = useState(item.caption);
   useEffect(() => setCaption(item.caption), [item.caption]);
   const label = item.platform === 'Instagram' ? 'Instagram Reels' : item.platform === 'YouTube' ? 'YouTube Shorts' : 'LinkedIn post';
-  return <article className="version-card"><div className="version-heading"><div><PlatformIcon platform={item.platform} /><strong>{label}</strong></div><span>{item.time}</span></div>{editing ? <><textarea className="caption-edit" aria-label={`${label} caption`} value={caption} onChange={e => setCaption(e.target.value)} /><Button variant="secondary" onClick={() => setEditing(false)}>Save</Button></> : <p>{caption}</p>}<button className="icon-button" aria-label={`Edit ${item.platform} caption`} onClick={() => setEditing(true)}><Icon name="edit" size={17} /></button></article>;
+  const save = async () => {
+    if (onSave && caption !== item.caption) {
+      setSaving(true);
+      try { await onSave(caption); } catch { setCaption(item.caption); } finally { setSaving(false); }
+    }
+    setEditing(false);
+  };
+  return <article className="version-card"><div className="version-heading"><div><PlatformIcon platform={item.platform} /><strong>{label}</strong></div><span>{item.time}</span></div>{item.hook && !editing && <p className="version-hook">“{item.hook}”</p>}{editing ? <><textarea className="caption-edit" aria-label={`${label} caption`} value={caption} onChange={e => setCaption(e.target.value)} /><Button variant="secondary" onClick={save}>{saving ? 'Saving…' : 'Save'}</Button></> : <p>{caption}</p>}<button className="icon-button" aria-label={`Edit ${item.platform} caption`} onClick={() => setEditing(true)}><Icon name="edit" size={17} /></button></article>;
 }
 
 function Toast({ message, action, onAction, onDismiss }: { message: string; action?: string; onAction?: () => void; onDismiss?: () => void }) {
@@ -215,26 +247,65 @@ function Onboarding({ setScreen }: { setScreen: (s: Screen) => void }) {
   </div>;
 }
 
-function Processing({ onComplete }: { onComplete: () => void }) {
-  const steps = ['Transcribing', 'Finding moments', 'Ranking for your audience', 'Writing captions'];
-  const [active, setActive] = useState(0);
-  useEffect(() => {
-    const interval = window.setInterval(() => setActive(value => Math.min(value + 1, 3)), 1000);
-    const finish = window.setTimeout(onComplete, 4200);
-    return () => { window.clearInterval(interval); window.clearTimeout(finish); };
-  }, [onComplete]);
-  return <section className="card processing" aria-live="polite"><div className="processing-visual"><Icon name="spark" size={30} /><div className="wave">{Array.from({ length: 22 }).map((_, i) => <span key={i} />)}</div></div><p className="eyebrow">PROCESSING EPISODE 42</p><h2>{steps[active]}</h2><p>Just a few seconds. You can leave this page.</p><div className="progress-track"><span className={`progress-${active + 1}`} /></div><div className="process-steps">{steps.map((s, i) => <div className={i < active ? 'done' : i === active ? 'active' : ''} key={s}><span>{i < active ? <Icon name="check" size={14} /> : i + 1}</span>{s}</div>)}</div></section>;
+const PROCESS_LABELS = ['Uploading', ...PIPELINE_STEPS.map(s => s.label)];
+
+/** Shows real progress: upload percentage, then each pipeline step as the worker reports it. */
+function Processing({ title, active, uploadPct, error }: { title: string; active: number; uploadPct: number; error?: string }) {
+  const pct = active === 0 ? Math.round(uploadPct * 25) : 25 + active * 25;
+  return <section className="card processing" aria-live="polite"><div className="processing-visual"><Icon name="spark" size={30} /><div className="wave">{Array.from({ length: 22 }).map((_, i) => <span key={i} />)}</div></div><p className="eyebrow">PROCESSING {title.toUpperCase()}</p><h2>{error ? 'Something went wrong' : active === 0 ? `Uploading · ${Math.round(uploadPct * 100)}%` : PROCESS_LABELS[active]}</h2><p>{error ?? 'You can leave this page. Your clips will be waiting.'}</p><div className="progress-track"><span style={{ width: `${Math.min(pct, 100)}%`, transition: 'width .4s ease' }} /></div><div className="process-steps">{PROCESS_LABELS.map((s, i) => <div className={i < active ? 'done' : i === active ? 'active' : ''} key={s}><span>{i < active ? <Icon name="check" size={14} /> : i + 1}</span>{s}</div>)}</div></section>;
 }
 
-function Upload({ setScreen, notify }: { setScreen: (screen: Screen) => void; notify: (message: string) => void }) {
+/** Index into PROCESS_LABELS for a video's current state. */
+function activeStep(video: VideoDto): number {
+  const steps = video.steps ?? [];
+  let active = 1;
+  PIPELINE_STEPS.forEach((s, i) => { if (steps.some(j => j.kind === s.kind && j.status === 'succeeded')) active = i + 2; });
+  return Math.min(active, PROCESS_LABELS.length - 1);
+}
+
+function Upload({ setScreen, notify, onVideo }: { setScreen: (screen: Screen) => void; notify: (message: string) => void; onVideo: (id: string) => void }) {
   const [language, setLanguage] = useState('Hinglish');
   const [clips, setClips] = useState('Auto');
-  const [processing, setProcessing] = useState(false);
-  const complete = () => { notify('9 clips found'); setScreen('clips'); };
+  const [file, setFile] = useState<File | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [phase, setPhase] = useState<{ active: number; pct: number; error?: string } | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+
+  const pick = (f: File | undefined) => {
+    if (!f) return;
+    if (!['video/mp4', 'video/quicktime'].includes(f.type)) { notify('Please choose an MP4 or MOV file'); return; }
+    setFile(f);
+  };
+
+  const start = async () => {
+    if (!file) { input.current?.click(); return; }
+    const title = file.name.replace(/\.[^.]+$/, '').slice(0, 200) || 'Untitled video';
+    setPhase({ active: 0, pct: 0 });
+    try {
+      const video = await uploadVideo(file, title, pct => setPhase({ active: 0, pct }));
+      onVideo(video.id);
+      setPhase({ active: 1, pct: 1 });
+      // Poll until the clips are ready; the screen updates as each step finishes.
+      for (;;) {
+        await new Promise(r => setTimeout(r, 2000));
+        const v = await api.getVideo(video.id);
+        if (v.status === 'failed') { setPhase({ active: activeStep(v), pct: 1, error: 'A processing step failed. We have been notified; try again shortly.' }); return; }
+        const found = v.steps?.some(s => s.kind === 'video.find_clips' && s.status === 'succeeded');
+        if (found) { notify('Your clips are ready'); setScreen('clips'); return; }
+        setPhase({ active: activeStep(v), pct: 1 });
+      }
+    } catch (err) {
+      setPhase(p => ({ active: p?.active ?? 0, pct: p?.pct ?? 0, error: err instanceof Error ? err.message : 'Upload failed' }));
+    }
+  };
+
   return <div><PageTitle eyebrow="NEW PROJECT" title="Upload a long video" description="Spinoffly will transcribe, find moments, and rank them using your audience signals." />
-    {!processing ? <><section className="upload-zone"><span className="empty-icon"><Icon name="upload" size={28} /></span><h2>Drop your video here</h2><p>MP4, MOV · up to 2 hours · 10 GB max</p><Button variant="secondary">Choose from computer</Button></section>
-      <section className="card upload-options"><div className="option-row"><div><strong>Target platforms</strong><small>Choose where these clips will go</small></div><div className="check-group">{['YouTube', 'Instagram', 'TikTok', 'LinkedIn'].map((p, i) => <label key={p}><input type="checkbox" defaultChecked={i !== 2} /><PlatformIcon platform={p} />{p}</label>)}</div></div><div className="option-row"><div><strong>Caption language</strong><small>You can change this per platform later</small></div><LanguagePills selected={language} onSelect={setLanguage} /></div><div className="option-row"><div><strong>Number of clips</strong><small>Spinoffly only suggests moments worth posting</small></div><div className="pill-group">{['5', '10', 'Auto'].map(n => <button className={clips === n ? 'selected' : ''} onClick={() => setClips(n)} key={n}>{n}</button>)}</div></div><div className="upload-submit"><Button onClick={() => setProcessing(true)}>Find my best clips</Button></div></section></>
-      : <Processing onComplete={complete} />}
+    {!phase ? <><section className={`upload-zone ${dragging ? 'dragging' : ''}`} onDragOver={e => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={e => { e.preventDefault(); setDragging(false); pick(e.dataTransfer.files[0]); }}>
+      <span className="empty-icon"><Icon name="upload" size={28} /></span><h2>{file ? file.name : 'Drop your video here'}</h2><p>{file ? `${(file.size / 1024 ** 2).toFixed(0)} MB · ready to upload` : 'MP4, MOV · up to 2 hours · 10 GB max'}</p>
+      <input ref={input} type="file" accept="video/mp4,video/quicktime" hidden onChange={e => pick(e.target.files?.[0])} />
+      <Button variant="secondary" onClick={() => input.current?.click()}>{file ? 'Choose a different file' : 'Choose from computer'}</Button></section>
+      <section className="card upload-options"><div className="option-row"><div><strong>Target platforms</strong><small>Choose where these clips will go</small></div><div className="check-group">{['YouTube', 'Instagram', 'TikTok', 'LinkedIn'].map((p, i) => <label key={p}><input type="checkbox" defaultChecked={i !== 2} /><PlatformIcon platform={p} />{p}</label>)}</div></div><div className="option-row"><div><strong>Caption language</strong><small>You can change this per platform later</small></div><LanguagePills selected={language} onSelect={setLanguage} /></div><div className="option-row"><div><strong>Number of clips</strong><small>Spinoffly only suggests moments worth posting</small></div><div className="pill-group">{['5', '10', 'Auto'].map(n => <button className={clips === n ? 'selected' : ''} onClick={() => setClips(n)} key={n}>{n}</button>)}</div></div><div className="upload-submit"><Button onClick={start}>{file ? 'Find my best clips' : 'Choose a video first'}</Button></div></section></>
+      : <><Processing title={file?.name.replace(/\.[^.]+$/, '') ?? 'video'} active={phase.active} uploadPct={phase.pct} error={phase.error} />{phase.error && <div className="upload-submit"><Button variant="secondary" onClick={() => setPhase(null)}>Try again</Button></div>}</>}
   </div>;
 }
 
@@ -242,22 +313,120 @@ function Skeleton({ type }: { type: 'clips' | 'debrief' }) {
   return <div className="skeleton-page" aria-busy="true"><div className="skeleton sk-eyebrow" /><div className="skeleton sk-title" /><div className={type === 'clips' ? 'picker-layout' : 'stats-grid'}>{Array.from({ length: type === 'clips' ? 5 : 4 }).map((_, i) => <div className="skeleton-card" key={i}><div className="skeleton sk-block" /><div><div className="skeleton sk-line wide" /><div className="skeleton sk-line" /><div className="skeleton sk-line short" /></div></div>)}</div></div>;
 }
 
-function ClipPicker({ setScreen, demoLoading = false }: { setScreen: (s: Screen) => void; demoLoading?: boolean }) {
-  const [selected, setSelected] = useState(1);
-  const [approved, setApproved] = useState<number[]>([]);
-  const [skipped, setSkipped] = useState<number[]>([]);
-  const [language, setLanguage] = useState('Hinglish');
+const demoClips: UiClip[] = clipData.map(c => ({ id: String(c.id), rank: c.id, title: c.title, score: c.score, duration: c.duration, reason: c.reason, status: 'suggested', demo: true }));
+const PLATFORM_ORDER: Record<string, { label: string; time: string }> = {
+  instagram: { label: 'Instagram', time: 'Tue 7:30 pm' },
+  youtube: { label: 'YouTube', time: 'Wed 6:00 pm' },
+  linkedin: { label: 'LinkedIn', time: 'Thu 9:00 am' },
+};
+
+/** Loads the creator's latest video and its clips; falls back to demo data when the API is unreachable. */
+function useClips(videoId: string | null) {
+  const [state, setState] = useState<{ loading: boolean; video: VideoDto | null; clips: UiClip[] }>({ loading: true, video: null, clips: [] });
+  useEffect(() => {
+    let live = true;
+    (async () => {
+      try {
+        const videos = videoId ? [await api.getVideo(videoId)] : await api.listVideos();
+        const video = videos.find(v => v.status === 'ready' || v.status === 'processing') ?? null;
+        const clips = video ? (await api.listClips(video.id)).map(toUiClip) : [];
+        if (live) setState({ loading: false, video, clips: clips.length ? clips : demoClips });
+      } catch {
+        if (live) setState({ loading: false, video: null, clips: demoClips });
+      }
+    })();
+    return () => { live = false; };
+  }, [videoId]);
+  return [state, setState] as const;
+}
+
+/** Captions for the selected clip; polls while a newly requested language is being written. */
+function useVersions(clipId: string | undefined, demo: boolean, language: Language) {
+  const [state, setState] = useState<{ pending: boolean; versions: ClipVersionDto[] }>({ pending: false, versions: [] });
+  useEffect(() => {
+    if (!clipId || demo) { setState({ pending: false, versions: [] }); return; }
+    let live = true;
+    let timer = 0;
+    let tries = 0;
+    setState({ pending: true, versions: [] });
+    const load = async () => {
+      try {
+        const res = await api.versions(clipId, language);
+        if (!live) return;
+        setState(res);
+        if (res.pending && ++tries < 45) timer = window.setTimeout(load, 2000);
+      } catch { if (live) setState({ pending: false, versions: [] }); }
+    };
+    load();
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [clipId, demo, language]);
+  return [state, setState] as const;
+}
+
+function ClipPicker({ setScreen, demoLoading = false, videoId }: { setScreen: (s: Screen) => void; demoLoading?: boolean; videoId: string | null }) {
+  const [{ loading, video, clips }, setClipsState] = useClips(videoId);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [languageLabel, setLanguageLabel] = useState('Hinglish');
   const [toast, setToast] = useState('');
   const [expanded, setExpanded] = useState(false);
-  const approve = (id: number) => { setApproved(v => [...new Set([...v, id])]); setToast('Clip approved and added to your schedule'); };
-  const skip = (id: number) => { setSkipped(v => [...v, id]); setToast('Clip skipped'); };
-  const undo = () => { setSkipped(v => v.slice(0, -1)); setToast('Skip undone'); };
-  if (demoLoading) return <Skeleton type="clips" />;
-  const captions = languageCaptions[language] ?? languageCaptions.Hinglish!;
+  const lastSkipped = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (video?.language && LANGUAGE_LABELS[video.language]) setLanguageLabel(LANGUAGE_LABELS[video.language]!);
+  }, [video?.language]);
+
+  const current = clips.find(c => c.id === selected) ?? clips[0];
+  const language = LANGUAGE_CODES[languageLabel] ?? 'hinglish';
+  const [versions, setVersions] = useVersions(current?.id, !!current?.demo, language);
+
+  const setStatus = useCallback((id: string, status: UiClip['status']) => {
+    setClipsState(s => ({ ...s, clips: s.clips.map(c => (c.id === id ? { ...c, status } : c)) }));
+  }, [setClipsState]);
+
+  // Optimistic: the card changes at once; the server call follows and is rolled back on failure.
+  const act = async (clip: UiClip, action: 'approve' | 'skip' | 'restore', message: string) => {
+    const before = clip.status;
+    setStatus(clip.id, action === 'approve' ? 'approved' : action === 'skip' ? 'skipped' : 'suggested');
+    if (action === 'skip') lastSkipped.current = clip.id;
+    setToast(message);
+    if (clip.demo) return;
+    try { await api.clipAction(clip.id, action); } catch { setStatus(clip.id, before); setToast('Could not save that. Check your connection.'); }
+  };
+  const undo = () => {
+    const id = lastSkipped.current;
+    const clip = clips.find(c => c.id === id);
+    if (clip) act(clip, 'restore', 'Skip undone');
+  };
+
+  if (demoLoading || loading) return <Skeleton type="clips" />;
+
+  const shown = expanded ? clips : clips.slice(0, 3);
+  const below = clips.length - 3;
+  const isDemo = clips[0]?.demo;
+  const demoCaptions = languageCaptions[languageLabel] ?? languageCaptions.Hinglish!;
+  const cards = isDemo
+    ? platformTimes.map((p, i) => ({ key: p.platform, item: { ...p, caption: demoCaptions[i] ?? '' }, save: undefined }))
+    : versions.versions.filter(v => PLATFORM_ORDER[v.platform])
+      .sort((a, b) => Object.keys(PLATFORM_ORDER).indexOf(a.platform) - Object.keys(PLATFORM_ORDER).indexOf(b.platform))
+      .map(v => ({
+      key: v.id,
+      item: { platform: PLATFORM_ORDER[v.platform]!.label, time: PLATFORM_ORDER[v.platform]!.time, caption: v.caption, hook: v.hook },
+      save: async (caption: string) => {
+        await api.saveCaption(v.id, caption);
+        setVersions(s => ({ ...s, versions: s.versions.map(x => (x.id === v.id ? { ...x, caption } : x)) }));
+        setToast('Caption saved');
+      },
+    }));
+  const eyebrow = video ? `${video.title.toUpperCase()}${video.durationSeconds ? ` · ${Math.round(video.durationSeconds / 60)} MIN` : ''}` : 'EPISODE 42 · 48 MIN PODCAST · SAMPLE';
+
   return <div>
-    <PageTitle eyebrow="EPISODE 42 · 48 MIN PODCAST · UPLOADED TODAY" title={<>9 clips found. Ranked for your audience, not for “virality”.</>} action={<Badge tone="blue"><Icon name="spark" size={14} /> Uses this week&apos;s Debrief rules</Badge>} />
-    <div className="picker-layout"><section className="clip-list">{clipData.slice(0, expanded ? 9 : 3).map(clip => skipped.includes(clip.id) ? <div className="skipped-row" key={clip.id}><span>“{clip.title}” skipped</span><button onClick={() => { setSkipped(v => v.filter(x => x !== clip.id)); setToast('Clip restored'); }}>Undo</button></div> : <ClipCard key={clip.id} clip={clip} selected={selected === clip.id} approved={approved.includes(clip.id)} onSelect={() => setSelected(clip.id)} onApprove={() => approve(clip.id)} onSkip={() => skip(clip.id)} onTrim={() => setScreen('editor')} />)}{!expanded && <button className="more-clips" onClick={() => setExpanded(true)}>+ 6 more clips below 40 fit <Icon name="chevron" size={16} /></button>}</section>
-      <aside className="versions-panel"><div className="panel-top"><div><p className="eyebrow">SELECTED CLIP</p><h2>One clip, three native versions</h2></div><LanguagePills selected={language} onSelect={setLanguage} /></div><div className="versions-list">{platformTimes.map((item, index) => <PlatformVersionCard key={`${item.platform}-${language}`} item={{ ...item, caption: captions[index] ?? '' }} />)}</div><Button variant="dark" className="full-button" onClick={() => setToast('All 3 posts scheduled')}>Schedule all 3 <Icon name="arrow" size={17} /></Button><p className="panel-helper"><Icon name="clock" size={15} /> Posting times come from when your own audience is active.</p></aside></div>
+    <PageTitle eyebrow={eyebrow} title={<>{clips.length} clips found. Ranked for your audience, not for “virality”.</>} action={<Badge tone="blue"><Icon name="spark" size={14} /> {isDemo ? 'Sample clips' : 'Ranked with your history'}</Badge>} />
+    <div className="picker-layout"><section className="clip-list">{shown.map(clip => clip.status === 'skipped' ? <div className="skipped-row" key={clip.id}><span>“{clip.title}” skipped</span><button onClick={() => act(clip, 'restore', 'Clip restored')}>Undo</button></div> : <ClipCard key={clip.id} clip={clip} selected={current?.id === clip.id} approved={clip.status === 'approved'} onSelect={() => setSelected(clip.id)} onApprove={() => act(clip, 'approve', 'Clip approved')} onSkip={() => act(clip, 'skip', 'Clip skipped')} onTrim={() => setScreen('editor')} />)}{!expanded && below > 0 && <button className="more-clips" onClick={() => setExpanded(true)}>+ {below} more clips <Icon name="chevron" size={16} /></button>}</section>
+      <aside className="versions-panel">
+        {video?.previewUrl && current?.start !== undefined && <video key={current.id} className="panel-preview" src={`${video.previewUrl}#t=${current.start},${current.end}`} poster={current.thumbnail} controls playsInline preload="none" />}
+        <div className="panel-top"><div><p className="eyebrow">SELECTED CLIP</p><h2>One clip, three native versions</h2></div><LanguagePills selected={languageLabel} onSelect={setLanguageLabel} /></div>
+        <div className="versions-list">{versions.pending && !isDemo ? <><div className="skeleton version-skeleton" /><div className="skeleton version-skeleton" /><div className="skeleton version-skeleton" /><p className="panel-helper">Writing captions in {languageLabel}…</p></> : cards.map(c => <PlatformVersionCard key={c.key} item={c.item} onSave={c.save} />)}</div>
+        <Button variant="dark" className="full-button" onClick={() => setToast('Scheduling arrives in Phase 4')}>Schedule all 3 <Icon name="arrow" size={17} /></Button><p className="panel-helper"><Icon name="clock" size={15} /> Posting times come from when your own audience is active.</p></aside></div>
     {toast && <Toast message={toast} action={toast === 'Clip skipped' ? 'Undo' : undefined} onAction={undo} onDismiss={() => setToast('')} />}
   </div>;
 }
@@ -360,13 +529,16 @@ export default function SpinofflyApp() {
   const [screen, setScreen] = useState<Screen>('onboarding');
   const [globalToast, setGlobalToast] = useState('');
   const [demoState, setDemoState] = useState('');
+  const [videoId, setVideoId] = useState<string | null>(null);
+  useEffect(() => { setVideoId(recallVideo()); }, []);
+  const onVideo = (id: string) => { rememberVideo(id); setVideoId(id); };
   const navigate = (destination: Screen) => { setDemoState(''); setScreen(destination); };
   const openDemo = (destination: Screen, state: string) => { setDemoState(state); setScreen(destination); };
   const content: Record<Screen, ReactNode> = {
     dashboard: <Dashboard setScreen={navigate} demoEmpty={demoState === 'empty'} />,
     onboarding: <Onboarding setScreen={navigate} />,
-    upload: <Upload setScreen={navigate} notify={setGlobalToast} />,
-    clips: <ClipPicker setScreen={navigate} demoLoading={demoState === 'loading'} />,
+    upload: <Upload setScreen={navigate} notify={setGlobalToast} onVideo={onVideo} />,
+    clips: <ClipPicker setScreen={navigate} demoLoading={demoState === 'loading'} videoId={videoId} />,
     editor: <ClipEditor setScreen={navigate} />,
     publish: <Publish setScreen={navigate} demoEmpty={demoState === 'empty'} />,
     debrief: <Debrief setScreen={navigate} demoState={demoState === 'loading' ? 'loading' : demoState === 'empty' ? 'empty' : 'full'} />,

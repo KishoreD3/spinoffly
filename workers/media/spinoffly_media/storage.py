@@ -11,6 +11,7 @@ from .config import Config
 class Storage(Protocol):
     def presigned_get(self, key: str, expires_seconds: int = 3600) -> str: ...
     def upload(self, path: str, key: str, content_type: str) -> None: ...
+    def upload_bytes(self, data: bytes, key: str, content_type: str) -> None: ...
 
 
 class S3Storage:
@@ -35,3 +36,7 @@ class S3Storage:
             path, self._bucket, key,
             ExtraArgs={"ContentType": content_type, "CacheControl": "public, max-age=31536000, immutable"},
         )
+
+    def upload_bytes(self, data: bytes, key: str, content_type: str) -> None:
+        # Private data (e.g. transcripts): no long public cache header.
+        self._s3.put_object(Bucket=self._bucket, Key=key, Body=data, ContentType=content_type)

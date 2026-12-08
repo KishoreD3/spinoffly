@@ -17,6 +17,10 @@ class Config:
     worker_id: str
     poll_seconds: float
     stale_lock_minutes: int
+    sarvam_api_key: str | None
+    anthropic_api_key: str | None
+    find_model: str
+    caption_model: str
 
     @staticmethod
     def from_env() -> "Config":
@@ -37,4 +41,8 @@ class Config:
             worker_id=os.environ.get("WORKER_ID") or f"{socket.gethostname()}-{os.getpid()}",
             poll_seconds=float(os.environ.get("WORKER_POLL_SECONDS", "5")),
             stale_lock_minutes=int(os.environ.get("WORKER_STALE_LOCK_MINUTES", "30")),
+            sarvam_api_key=os.environ.get("SARVAM_API_KEY") or None,
+            anthropic_api_key=os.environ.get("ANTHROPIC_API_KEY") or None,
+            find_model=os.environ.get("CLIP_FIND_MODEL", "claude-sonnet-5-5"),
+            caption_model=os.environ.get("CAPTION_MODEL", "claude-sonnet-5-5"),
         )

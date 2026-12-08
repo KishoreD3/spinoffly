@@ -50,5 +50,5 @@ jobs:
           python-version: "3.12"
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: pip install -e ".[dev]"
-      - run: psql "$DATABASE_URL" -f ../../packages/db/migrations/0000_init.sql
+      - run: for f in ../../packages/db/migrations/*.sql; do psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f "$f"; done
       - run: pytest -q

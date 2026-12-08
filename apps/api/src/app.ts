@@ -1,15 +1,18 @@
 import { zValidator } from './validate.js';
-import { clips, feedbackEvents, videos, type Database } from '@spinoffly/db';
+import { clipVersions, clips, feedbackEvents, jobs, videos, type Database } from '@spinoffly/db';
 import {
+  CaptionEditBody,
   ClipActionBody,
   CompleteUploadBody,
   CreateUploadBody,
   UPLOAD_PART_BYTES,
+  VersionsQuery,
   type ClipDto,
   type CreateUploadResponse,
+  type VersionsResponse,
   type VideoDto,
 } from '@spinoffly/shared';
-import { and, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
@@ -44,15 +47,28 @@ export function createApp(deps: AppDeps) {
     status: v.status,
     durationSeconds: v.durationSeconds === null ? null : Number(v.durationSeconds),
     previewUrl: v.previewKey ? storage.publicUrl(v.previewKey) : null,
+    language: v.language,
     createdAt: v.createdAt.toISOString(),
   });
+
+  /** Ownership check shared by clip routes: returns the clip's video and workspace, or null. */
+  const ownedClip = async (clipId: string, workspaceId: string) => {
+    const [row] = await db
+      .select({ id: clips.id, videoId: clips.videoId, language: videos.language })
+      .from(clips)
+      .innerJoin(videos, eq(videos.id, clips.videoId))
+      .where(and(eq(clips.id, clipId), eq(videos.workspaceId, workspaceId)))
+      .limit(1);
+    return row ?? null;
+  };
 
   const app = new Hono<{ Variables: AuthVars }>();
 
   app.use('*', requestId());
   app.use('*', timing());
   app.use('*', secureHeaders());
-  app.use('*', cors({ origin: deps.webOrigin, allowMethods: ['GET', 'POST'], maxAge: 600 }));
+  // Credentials allowed: the web app sends its session cookie (Phase 5 sign-in) with every call.
+  app.use('*', cors({ origin: deps.webOrigin, allowMethods: ['GET', 'POST'], credentials: true, maxAge: 600 }));
   // JSON bodies only; video bytes go straight to storage.
   app.use('*', bodyLimit({ maxSize: 256 * 1024 }));
 
@@ -135,7 +151,13 @@ export function createApp(deps: AppDeps) {
       .where(and(eq(videos.id, id), eq(videos.workspaceId, c.get('workspaceId'))))
       .limit(1);
     if (!video) throw new HTTPException(404, { message: 'Not found' });
-    return c.json(toVideoDto(video));
+    const steps = await db
+      .select({ kind: jobs.kind, status: jobs.status })
+      .from(jobs)
+      .where(eq(jobs.videoId, id))
+      .orderBy(asc(jobs.createdAt));
+    c.header('Cache-Control', 'no-store');
+    return c.json({ ...toVideoDto(video), steps } satisfies VideoDto);
   });
 
   // One joined query: ownership check and the ranked list together.
@@ -149,16 +171,19 @@ export function createApp(deps: AppDeps) {
         endSeconds: clips.endSeconds,
         score: clips.score,
         reasons: clips.reasons,
+        format: clips.format,
+        thumbnailKey: clips.thumbnailKey,
         status: clips.status,
       })
       .from(clips)
       .innerJoin(videos, eq(videos.id, clips.videoId))
       .where(and(eq(clips.videoId, id), eq(videos.workspaceId, c.get('workspaceId'))))
       .orderBy(desc(clips.score));
-    const out: ClipDto[] = rows.map((r) => ({
+    const out: ClipDto[] = rows.map(({ thumbnailKey, ...r }) => ({
       ...r,
       startSeconds: Number(r.startSeconds),
       endSeconds: Number(r.endSeconds),
+      thumbnailUrl: thumbnailKey ? storage.publicUrl(thumbnailKey) : null,
     }));
     c.header('Cache-Control', 'private, max-age=5');
     return c.json(out);
@@ -185,6 +210,82 @@ export function createApp(deps: AppDeps) {
     });
     if (!result) throw new HTTPException(404, { message: 'Not found' });
     return c.json({ id: result.id, status: result.status });
+  });
+
+  // Captions for one clip in one language. A language not written yet is queued once and polled.
+  v1.get('/clips/:id/versions', zValidator('query', VersionsQuery), async (c) => {
+    const id = uuidParam(c.req.param('id'));
+    const { language } = c.req.valid('query');
+    const clip = await ownedClip(id, c.get('workspaceId'));
+    if (!clip) throw new HTTPException(404, { message: 'Not found' });
+
+    const versions = await db
+      .select({
+        id: clipVersions.id,
+        platform: clipVersions.platform,
+        language: clipVersions.language,
+        hook: clipVersions.hook,
+        caption: clipVersions.caption,
+      })
+      .from(clipVersions)
+      .where(and(eq(clipVersions.clipId, id), eq(clipVersions.language, language)))
+      .orderBy(asc(clipVersions.platform));
+    if (versions.length > 0) {
+      return c.json({ pending: false, versions } satisfies VersionsResponse);
+    }
+
+    // Queue the work unless the same request is already waiting or running.
+    await db.transaction(async (tx) => {
+      const [open] = await tx
+        .select({ id: jobs.id })
+        .from(jobs)
+        .where(
+          and(
+            eq(jobs.kind, 'clip.write_versions'),
+            eq(jobs.videoId, clip.videoId),
+            inArray(jobs.status, ['queued', 'running']),
+            sql`${jobs.payload}->>'language' = ${language}`,
+            sql`(${jobs.payload}->'clipIds' ? ${id} OR NOT (${jobs.payload} ? 'clipIds'))`,
+          ),
+        )
+        .limit(1);
+      if (!open) {
+        await tx.insert(jobs).values({
+          kind: 'clip.write_versions',
+          videoId: clip.videoId,
+          payload: { videoId: clip.videoId, clipIds: [id], language },
+        });
+      }
+    });
+    c.header('Cache-Control', 'no-store');
+    return c.json({ pending: true, versions: [] } satisfies VersionsResponse, 202);
+  });
+
+  // A creator's caption edit. The edit is logged: it is the strongest signal of their voice.
+  v1.post('/versions/:id', zValidator('json', CaptionEditBody), async (c) => {
+    const id = uuidParam(c.req.param('id'));
+    const { caption } = c.req.valid('json');
+    const workspaceId = c.get('workspaceId');
+    const result = await db.transaction(async (tx) => {
+      const [owned] = await tx
+        .select({ clipId: clipVersions.clipId, before: clipVersions.caption })
+        .from(clipVersions)
+        .innerJoin(clips, eq(clips.id, clipVersions.clipId))
+        .innerJoin(videos, eq(videos.id, clips.videoId))
+        .where(and(eq(clipVersions.id, id), eq(videos.workspaceId, workspaceId)))
+        .limit(1);
+      if (!owned) return null;
+      await tx.update(clipVersions).set({ caption, updatedAt: new Date() }).where(eq(clipVersions.id, id));
+      await tx.insert(feedbackEvents).values({
+        workspaceId,
+        clipId: owned.clipId,
+        kind: 'caption_edit',
+        detail: { versionId: id, before: owned.before, after: caption },
+      });
+      return { id, caption };
+    });
+    if (!result) throw new HTTPException(404, { message: 'Not found' });
+    return c.json(result);
   });
 
   app.route('/v1', v1);

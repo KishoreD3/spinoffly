@@ -1,24 +1,63 @@
-"""Pipeline step handlers. Each takes a job, does one thing, and records its result on the video."""
+"""Pipeline step handlers. Each takes a job, does one thing, records the result, and may queue follow-ups.
+
+Flow:  upload ─┬─ video.probe
+               ├─ video.make_preview
+               └─ video.extract_audio ─▶ video.transcribe ─▶ video.find_clips ─▶ clip.write_versions
+"""
 from __future__ import annotations
 
+import json
 import os
 import tempfile
-from typing import Callable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
+from typing import Any, Callable
 
 import psycopg
 
-from . import ffmpeg
+from . import ffmpeg, ranking, transcribe
+from .ai import ClipWriter
 from .queue import Job
 from .storage import Storage
+from .transcribe import Segment, Transcriber
 
-Handler = Callable[[psycopg.Connection, Storage, Job], None]
+FollowUps = list[tuple[str, dict[str, Any]]]
 
 
-def _video(conn: psycopg.Connection, video_id: str) -> tuple[str, str]:
-    row = conn.execute("SELECT workspace_id, source_key FROM videos WHERE id = %s", (video_id,)).fetchone()
+@dataclass
+class Context:
+    storage: Storage
+    transcriber: Transcriber | None = None
+    writer: ClipWriter | None = None
+    thumb_workers: int = 4
+    extra: dict[str, Any] = field(default_factory=dict)
+
+    def need_transcriber(self) -> Transcriber:
+        if self.transcriber is None:
+            raise RuntimeError("SARVAM_API_KEY is not configured")
+        return self.transcriber
+
+    def need_writer(self) -> ClipWriter:
+        if self.writer is None:
+            raise RuntimeError("ANTHROPIC_API_KEY is not configured")
+        return self.writer
+
+
+Handler = Callable[[psycopg.Connection, Context, Job], "FollowUps | None"]
+
+
+# ---------- helpers ----------
+
+def _video(conn: psycopg.Connection, video_id: str) -> dict[str, Any]:
+    row = conn.execute(
+        """SELECT v.workspace_id, v.source_key, v.audio_key, coalesce(v.language, w.default_language), w.voice_samples
+             FROM videos v JOIN workspaces w ON w.id = v.workspace_id WHERE v.id = %s""",
+        (video_id,),
+    ).fetchone()
     if row is None:
         raise LookupError(f"video {video_id} not found")
-    return str(row[0]), row[1]
+    return {"workspace_id": str(row[0]), "source_key": row[1], "audio_key": row[2], "language": row[3],
+            "voice_samples": list(row[4] or [])}
 
 
 def _set(conn: psycopg.Connection, video_id: str, **fields: object) -> None:
@@ -27,40 +66,195 @@ def _set(conn: psycopg.Connection, video_id: str, **fields: object) -> None:
     conn.commit()
 
 
-def probe(conn: psycopg.Connection, storage: Storage, job: Job) -> None:
+def _segments(conn: psycopg.Connection, video_id: str) -> list[Segment]:
+    row = conn.execute("SELECT segments FROM transcripts WHERE video_id = %s", (video_id,)).fetchone()
+    if row is None:
+        raise LookupError(f"no transcript for video {video_id}")
+    return [Segment(float(s["start"]), float(s["end"]), s["text"]) for s in row[0]]
+
+
+# ---------- upload steps ----------
+
+def probe(conn: psycopg.Connection, ctx: Context, job: Job) -> FollowUps | None:
     video_id = job.payload["videoId"]
-    _, source_key = _video(conn, video_id)
-    result = ffmpeg.probe(storage.presigned_get(source_key))
+    v = _video(conn, video_id)
+    result = ffmpeg.probe(ctx.storage.presigned_get(v["source_key"]))
     _set(conn, video_id, duration_seconds=result.duration_seconds, width=result.width, height=result.height)
+    return None
 
 
-def extract_audio(conn: psycopg.Connection, storage: Storage, job: Job) -> None:
+def extract_audio(conn: psycopg.Connection, ctx: Context, job: Job) -> FollowUps | None:
     video_id = job.payload["videoId"]
-    workspace_id, source_key = _video(conn, video_id)
-    key = f"audio/{workspace_id}/{video_id}.ogg"
+    v = _video(conn, video_id)
+    key = f"audio/{v['workspace_id']}/{video_id}.ogg"
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, "audio.ogg")
-        ffmpeg.extract_audio(storage.presigned_get(source_key), out)
-        storage.upload(out, key, "audio/ogg")
+        ffmpeg.extract_audio(ctx.storage.presigned_get(v["source_key"]), out)
+        ctx.storage.upload(out, key, "audio/ogg")
     _set(conn, video_id, audio_key=key)
+    return [("video.transcribe", {"videoId": video_id})]
 
 
-def make_preview(conn: psycopg.Connection, storage: Storage, job: Job) -> None:
+def make_preview(conn: psycopg.Connection, ctx: Context, job: Job) -> FollowUps | None:
     video_id = job.payload["videoId"]
-    workspace_id, source_key = _video(conn, video_id)
-    key = f"previews/{workspace_id}/{video_id}.mp4"
+    v = _video(conn, video_id)
+    key = f"previews/{v['workspace_id']}/{video_id}.mp4"
     with tempfile.TemporaryDirectory() as tmp:
         out = os.path.join(tmp, "preview.mp4")
-        ffmpeg.make_preview(storage.presigned_get(source_key), out)
-        storage.upload(out, key, "video/mp4")
+        ffmpeg.make_preview(ctx.storage.presigned_get(v["source_key"]), out)
+        ctx.storage.upload(out, key, "video/mp4")
     _set(conn, video_id, preview_key=key)
+    return None
+
+
+# ---------- Phase 2: transcription, clip finding, captions ----------
+
+def transcribe_video(conn: psycopg.Connection, ctx: Context, job: Job) -> FollowUps | None:
+    video_id = job.payload["videoId"]
+    v = _video(conn, video_id)
+    if not v["audio_key"]:
+        raise LookupError("audio not extracted yet")
+    with tempfile.TemporaryDirectory() as tmp:
+        chunks = transcribe.split_audio(ctx.storage.presigned_get(v["audio_key"]), tmp)
+        per_chunk = ctx.need_transcriber().transcribe([p for p, _ in chunks], v["language"])
+    words = transcribe.stitch(per_chunk, [o for _, o in chunks])
+    if not words:
+        raise ValueError("no speech found in this video")
+    segments = transcribe.to_segments(words)
+
+    words_key = f"transcripts/{v['workspace_id']}/{video_id}.json"
+    payload = json.dumps([{"t": w.text, "s": w.start, "e": w.end} for w in words], ensure_ascii=False).encode()
+    ctx.storage.upload_bytes(payload, words_key, "application/json")
+    conn.execute(
+        """INSERT INTO transcripts (video_id, language, words_key, segments)
+           VALUES (%(v)s, %(l)s, %(k)s, %(s)s::jsonb)
+           ON CONFLICT (video_id) DO UPDATE SET language = EXCLUDED.language,
+                 words_key = EXCLUDED.words_key, segments = EXCLUDED.segments""",
+        {"v": video_id, "l": v["language"], "k": words_key,
+         "s": json.dumps([{"start": s.start, "end": s.end, "text": s.text} for s in segments], ensure_ascii=False)},
+    )
+    conn.commit()
+    _set(conn, video_id, language=v["language"])
+    return [("video.find_clips", {"videoId": video_id})]
+
+
+def _format_history(conn: psycopg.Connection, workspace_id: str) -> dict[str, tuple[int, int]]:
+    rows = conn.execute(
+        """SELECT c.format,
+                  count(*) FILTER (WHERE fe.kind = 'approve'),
+                  count(*) FILTER (WHERE fe.kind = 'skip')
+             FROM feedback_events fe JOIN clips c ON c.id = fe.clip_id
+            WHERE fe.workspace_id = %s AND c.format IS NOT NULL
+            GROUP BY c.format""",
+        (workspace_id,),
+    ).fetchall()
+    return {r[0]: (int(r[1]), int(r[2])) for r in rows}
+
+
+def find_clips(conn: psycopg.Connection, ctx: Context, job: Job) -> FollowUps | None:
+    video_id = job.payload["videoId"]
+    v = _video(conn, video_id)
+    segments = _segments(conn, video_id)
+    candidates = ctx.need_writer().find_candidates(segments, v["language"])
+    ranked = ranking.rank(candidates, segments, _format_history(conn, v["workspace_id"]))
+    if not ranked:
+        raise ValueError("no usable clip moments found")
+
+    # Idempotent on retry: replace this video's untouched suggestions.
+    conn.execute("DELETE FROM clips WHERE video_id = %s AND status = 'suggested'", (video_id,))
+    ids = []
+    for clip in ranked:
+        row = conn.execute(
+            """INSERT INTO clips (video_id, title, start_seconds, end_seconds, score, reasons, format, topic)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+            (video_id, clip.title, clip.start, clip.end, clip.score, clip.reasons, clip.format, clip.topic),
+        ).fetchone()
+        ids.append(str(row[0]))
+    conn.commit()
+
+    source = ctx.storage.presigned_get(v["source_key"])
+
+    def thumb(args: tuple[str, ranking.RankedClip]) -> tuple[str, str]:
+        clip_id, clip = args
+        key = f"thumbnails/{v['workspace_id']}/{clip_id}.webp"
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "t.webp")
+            ffmpeg.frame_webp(source, min(clip.start + 1.0, clip.end), out)
+            ctx.storage.upload(out, key, "image/webp")
+        return clip_id, key
+
+    with ThreadPoolExecutor(max_workers=ctx.thumb_workers) as pool:
+        for clip_id, key in pool.map(thumb, zip(ids, ranked)):
+            conn.execute("UPDATE clips SET thumbnail_key = %s WHERE id = %s", (key, clip_id))
+    conn.commit()
+    return [("clip.write_versions", {"videoId": video_id, "language": v["language"]})]
+
+
+def write_versions(conn: psycopg.Connection, ctx: Context, job: Job) -> FollowUps | None:
+    """Captions for every clip of a video (after ranking) or for chosen clips (a language asked for later)."""
+    language = job.payload["language"]
+    video_id = job.payload.get("videoId")
+    clip_ids = job.payload.get("clipIds")
+    if clip_ids:
+        rows = conn.execute(
+            "SELECT id, video_id, title, start_seconds, end_seconds FROM clips WHERE id = ANY(%s::uuid[])",
+            (clip_ids,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT id, video_id, title, start_seconds, end_seconds FROM clips WHERE video_id = %s ORDER BY score DESC",
+            (video_id,),
+        ).fetchall()
+    have = {str(r[0]) for r in conn.execute(
+        "SELECT DISTINCT clip_id FROM clip_versions WHERE language = %s AND clip_id = ANY(%s::uuid[])",
+        (language, [r[0] for r in rows]),
+    ).fetchall()}
+    todo = [r for r in rows if str(r[0]) not in have]
+    if not todo:
+        return None
+
+    vid = str(todo[0][1])
+    v = _video(conn, vid)
+    segments = _segments(conn, vid)
+    clips = [{"title": r[2], "text": " ".join(s.text for s in segments
+                                               if s.start >= float(r[3]) - 0.5 and s.end <= float(r[4]) + 0.5)}
+             for r in todo]
+    versions = ctx.need_writer().write_versions(clips, language, v["voice_samples"])
+    for row, per_clip in zip(todo, versions, strict=True):
+        for ver in per_clip:
+            conn.execute(
+                """INSERT INTO clip_versions (clip_id, platform, language, hook, caption)
+                   VALUES (%s, %s, %s, %s, %s)
+                   ON CONFLICT (clip_id, platform, language)
+                   DO UPDATE SET hook = EXCLUDED.hook, caption = EXCLUDED.caption, updated_at = now()""",
+                (row[0], ver.platform, language, ver.hook, ver.caption),
+            )
+    conn.commit()
+    return None
 
 
 HANDLERS: dict[str, Handler] = {
     "video.probe": probe,
     "video.extract_audio": extract_audio,
     "video.make_preview": make_preview,
+    "video.transcribe": transcribe_video,
+    "video.find_clips": find_clips,
+    "clip.write_versions": write_versions,
 }
+
+# Steps that need an outside service. A worker without that key leaves these jobs queued
+# for a worker that has it, instead of failing them.
+NEEDS_TRANSCRIBER = {"video.transcribe"}
+NEEDS_WRITER = {"video.find_clips", "clip.write_versions"}
+
+
+def available_kinds(ctx: Context) -> list[str]:
+    kinds = set(HANDLERS)
+    if ctx.transcriber is None:
+        kinds -= NEEDS_TRANSCRIBER
+    if ctx.writer is None:
+        kinds -= NEEDS_WRITER
+    return sorted(kinds)
 
 
 def settle_video(conn: psycopg.Connection, video_id: str) -> None:

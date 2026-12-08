@@ -739,3 +739,8 @@ td:last-child { color: var(--secondary); font-size: 12px; }
   .clip-card h3 { font-size: 14px; }
   .clip-card .reason { display: none; }
 }
+/* Phase 2: live data states. */
+.upload-zone.dragging { border-color: var(--spark); background: #1b1a14; }
+.panel-preview { width: 100%; aspect-ratio: 9 / 16; max-height: 360px; margin-bottom: 16px; border-radius: 12px; background: #000; object-fit: cover; }
+.version-hook { margin-top: 10px; color: var(--ink); font-size: 12px; font-weight: 600; }
+.version-skeleton { height: 92px; margin-bottom: 9px; border-radius: 11px; }

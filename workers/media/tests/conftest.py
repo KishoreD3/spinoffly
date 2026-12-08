@@ -35,6 +35,28 @@ class LocalStorage:
         dest = os.path.join(self.root, key.replace("/", "_"))
         shutil.copyfile(path, dest)
         self.uploaded[key] = content_type
+        self.sources[key] = dest  # later steps can read what earlier steps wrote
+
+    def upload_bytes(self, data: bytes, key: str, content_type: str) -> None:
+        dest = os.path.join(self.root, key.replace("/", "_"))
+        with open(dest, "wb") as fh:
+            fh.write(data)
+        self.uploaded[key] = content_type
+        self.sources[key] = dest
+
+
+@pytest.fixture(scope="session")
+def long_video(tmp_path_factory) -> str:
+    """70 seconds: long enough for real clip windows."""
+    path = str(tmp_path_factory.mktemp("media") / "long.mp4")
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-y",
+         "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=15:duration=70",
+         "-f", "lavfi", "-i", "sine=frequency=300:duration=70",
+         "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", "-shortest", path],
+        check=True,
+    )
+    return path
 
 
 @pytest.fixture

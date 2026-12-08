@@ -16,7 +16,14 @@ export const UPLOAD_PART_BYTES = 16 * 1024 ** 2; // 16 MB parts, 3–4 uploaded 
 export const ALLOWED_VIDEO_TYPES = ['video/mp4', 'video/quicktime'] as const;
 
 /** Job kinds. The Python worker registers a handler for each of these. */
-export const JOB_KINDS = ['video.probe', 'video.extract_audio', 'video.make_preview'] as const;
+export const JOB_KINDS = [
+  'video.probe',
+  'video.extract_audio',
+  'video.make_preview',
+  'video.transcribe',
+  'video.find_clips',
+  'clip.write_versions',
+] as const;
 export type JobKind = (typeof JOB_KINDS)[number];
 
 // ---- Request bodies ----
@@ -52,6 +59,11 @@ export interface CreateUploadResponse {
   partUrls: string[];
 }
 
+export const CaptionEditBody = z.object({ caption: z.string().trim().min(1).max(2200) });
+export type CaptionEditBody = z.infer<typeof CaptionEditBody>;
+
+export const VersionsQuery = z.object({ language: Language });
+
 export interface ClipDto {
   id: string;
   title: string;
@@ -59,8 +71,31 @@ export interface ClipDto {
   endSeconds: number;
   score: number;
   reasons: string[];
+  format: string | null;
+  thumbnailUrl: string | null;
   status: 'suggested' | 'approved' | 'skipped';
 }
+
+export interface ClipVersionDto {
+  id: string;
+  platform: 'youtube' | 'instagram' | 'tiktok' | 'linkedin';
+  language: string;
+  hook: string;
+  caption: string;
+}
+
+export interface VersionsResponse {
+  /** True while captions in this language are still being written; poll again shortly. */
+  pending: boolean;
+  versions: ClipVersionDto[];
+}
+
+/** Processing steps in the order the UI shows them. */
+export const PIPELINE_STEPS = [
+  { kind: 'video.transcribe', label: 'Transcribing' },
+  { kind: 'video.find_clips', label: 'Finding moments' },
+  { kind: 'clip.write_versions', label: 'Writing captions' },
+] as const;
 
 export interface VideoDto {
   id: string;
@@ -68,5 +103,8 @@ export interface VideoDto {
   status: 'uploading' | 'uploaded' | 'processing' | 'ready' | 'failed';
   durationSeconds: number | null;
   previewUrl: string | null;
+  language: string | null;
   createdAt: string;
+  /** Present on single-video reads: each pipeline job and its state. */
+  steps?: { kind: string; status: 'queued' | 'running' | 'succeeded' | 'failed' }[];
 }

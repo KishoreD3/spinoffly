@@ -52,6 +52,24 @@ def extract_audio(source: str, dest: str) -> None:
     ])
 
 
+def segment_audio(source: str, pattern: str, seconds: int) -> None:
+    """Split audio into fixed-length pieces without re-encoding (fast, lossless)."""
+    _run([
+        "ffmpeg", "-nostdin", "-v", "error", "-y", "-i", source,
+        "-f", "segment", "-segment_time", str(seconds), "-reset_timestamps", "1", "-c", "copy", pattern,
+    ])
+
+
+def frame_webp(source: str, at_seconds: float, dest: str, width: int = 480) -> None:
+    """One frame as a small 9:16 WebP thumbnail (centre crop; Phase 3 adds face tracking).
+    Seeking before -i reads only the bytes needed for that frame."""
+    crop = "crop='min(iw,ih*9/16)':'min(ih,iw*16/9)'"
+    _run([
+        "ffmpeg", "-nostdin", "-v", "error", "-y", "-ss", f"{at_seconds:.3f}", "-i", source,
+        "-frames:v", "1", "-vf", f"{crop},scale={width}:-2", "-c:v", "libwebp", "-quality", "72", dest,
+    ])
+
+
 def make_preview(source: str, dest: str) -> None:
     """480p H.264 copy for instant in-browser clip previews; faststart so playback begins immediately."""
     _run([

@@ -46,11 +46,18 @@ def claim(conn: psycopg.Connection, worker_id: str, kinds: Iterable[str]) -> Job
     return Job(str(row[0]), row[1], payload, row[3], row[4], str(row[5]) if row[5] else None)
 
 
-def succeed(conn: psycopg.Connection, job: Job) -> None:
+def succeed(conn: psycopg.Connection, job: Job, follow_ups: list[tuple[str, dict[str, Any]]] | None = None) -> None:
+    """Mark the job done and queue its follow-up steps in the same transaction, so a crash
+    between the two can never lose the next step."""
     conn.execute(
         "UPDATE jobs SET status = 'succeeded', locked_by = NULL, locked_at = NULL, updated_at = now() WHERE id = %s",
         (job.id,),
     )
+    for kind, payload in follow_ups or []:
+        conn.execute(
+            "INSERT INTO jobs (kind, video_id, payload) VALUES (%s, %s, %s::jsonb)",
+            (kind, payload.get("videoId", job.video_id), json.dumps(payload)),
+        )
     conn.commit()
 
 

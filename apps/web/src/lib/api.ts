@@ -1,4 +1,11 @@
-import { UPLOAD_PART_BYTES, type ClipDto, type CreateUploadResponse, type VideoDto } from '@spinoffly/shared';
+import {
+  UPLOAD_PART_BYTES,
+  type ClipDto,
+  type CreateUploadResponse,
+  type Language,
+  type VersionsResponse,
+  type VideoDto,
+} from '@spinoffly/shared';
 
 const BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8787';
 
@@ -23,6 +30,13 @@ export const api = {
     request<{ id: string; status: ClipDto['status'] }>(`/v1/clips/${clipId}/action`, {
       method: 'POST',
       body: JSON.stringify({ action }),
+    }),
+  versions: (clipId: string, language: Language) =>
+    request<VersionsResponse>(`/v1/clips/${clipId}/versions?language=${language}`),
+  saveCaption: (versionId: string, caption: string) =>
+    request<{ id: string; caption: string }>(`/v1/versions/${versionId}`, {
+      method: 'POST',
+      body: JSON.stringify({ caption }),
     }),
 };
 

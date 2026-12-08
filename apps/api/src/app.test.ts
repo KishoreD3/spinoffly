@@ -51,6 +51,16 @@ describe('api', () => {
     expect(res.status).toBe(404);
   });
 
+  it('allows the web app to send credentials cross-origin', async () => {
+    const app = createApp({ db, storage, webOrigin: 'http://localhost:3000' });
+    const res = await app.request('/v1/uploads', {
+      method: 'OPTIONS',
+      headers: { origin: 'http://localhost:3000', 'access-control-request-method': 'POST', 'access-control-request-headers': 'content-type' },
+    });
+    expect(res.headers.get('access-control-allow-origin')).toBe('http://localhost:3000');
+    expect(res.headers.get('access-control-allow-credentials')).toBe('true');
+  });
+
   it('sets security headers', async () => {
     const app = createApp({ db, storage, webOrigin: 'http://localhost:3000' });
     const res = await app.request('/health');

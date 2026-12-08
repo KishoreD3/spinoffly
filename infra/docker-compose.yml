@@ -36,6 +36,7 @@ services:
       until mc alias set local http://minio:9000 spinoffly spinoffly-secret; do sleep 1; done;
       mc mb --ignore-existing local/spinoffly-media;
       mc anonymous set download local/spinoffly-media/previews;
+      mc anonymous set download local/spinoffly-media/thumbnails;
       exit 0;
       "
 

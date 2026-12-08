@@ -11,7 +11,8 @@ import psycopg
 
 from . import queue, steps
 from .config import Config
-from .storage import S3Storage, Storage
+from .steps import Context
+from .storage import S3Storage
 
 log = logging.getLogger("spinoffly.worker")
 
@@ -20,34 +21,53 @@ def log_event(level: int, message: str, **fields: object) -> None:
     log.log(level, json.dumps({"message": message, **fields}))
 
 
-def run_one(conn: psycopg.Connection, storage: Storage, worker_id: str) -> bool:
+def run_one(conn: psycopg.Connection, ctx: Context, worker_id: str, kinds: list[str] | None = None) -> bool:
     """Claim and run a single job. Returns False when the queue had nothing ready."""
-    job = queue.claim(conn, worker_id, steps.HANDLERS.keys())
+    job = queue.claim(conn, worker_id, kinds or steps.available_kinds(ctx))
     if job is None:
         return False
     started = time.monotonic()
     try:
-        steps.HANDLERS[job.kind](conn, storage, job)
+        follow_ups = steps.HANDLERS[job.kind](conn, ctx, job)
     except Exception as exc:  # noqa: BLE001 - every failure is recorded and retried
         conn.rollback()
         will_retry = queue.fail(conn, job, f"{type(exc).__name__}: {exc}")
-        log_event(logging.WARNING, "job failed", job=job.id, kind=job.kind, attempt=job.attempts, retry=will_retry)
+        log_event(logging.WARNING, "job failed", job=job.id, kind=job.kind, attempt=job.attempts,
+                  retry=will_retry, error=str(exc)[:300])
         if not will_retry and job.video_id:
             steps.settle_video(conn, job.video_id)
         return True
-    queue.succeed(conn, job)
+    queue.succeed(conn, job, follow_ups)
     if job.video_id:
         steps.settle_video(conn, job.video_id)
     log_event(logging.INFO, "job done", job=job.id, kind=job.kind, ms=round((time.monotonic() - started) * 1000))
     return True
 
 
-def _worker_loop(cfg: Config, storage: Storage, wake: threading.Event, stop: threading.Event, n: int) -> None:
+def build_context(cfg: Config) -> Context:
+    ctx = Context(storage=S3Storage(cfg))
+    if cfg.sarvam_api_key:
+        from .transcribe import SarvamTranscriber
+
+        ctx.transcriber = SarvamTranscriber(cfg.sarvam_api_key)
+    else:
+        log_event(logging.WARNING, "SARVAM_API_KEY not set: transcription jobs will wait in the queue")
+    if cfg.anthropic_api_key:
+        from .ai import ClaudeClipWriter
+
+        ctx.writer = ClaudeClipWriter(cfg.anthropic_api_key, cfg.find_model, cfg.caption_model)
+    else:
+        log_event(logging.WARNING, "ANTHROPIC_API_KEY not set: clip finding and caption jobs will wait in the queue")
+    return ctx
+
+
+def _worker_loop(cfg: Config, ctx: Context, wake: threading.Event, stop: threading.Event, n: int) -> None:
     worker_id = f"{cfg.worker_id}-{n}"
+    kinds = steps.available_kinds(ctx)
     with psycopg.connect(cfg.database_url) as conn:
         while not stop.is_set():
             try:
-                if run_one(conn, storage, worker_id):
+                if run_one(conn, ctx, worker_id, kinds):
                     continue
             except psycopg.OperationalError:
                 log_event(logging.ERROR, "database connection lost; exiting thread")
@@ -75,7 +95,7 @@ def _reaper(cfg: Config, stop: threading.Event) -> None:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     cfg = Config.from_env()
-    storage = S3Storage(cfg)
+    ctx = build_context(cfg)
     wake, stop = threading.Event(), threading.Event()
 
     def shutdown(*_: object) -> None:
@@ -88,10 +108,11 @@ def main() -> None:
 
     threads = [threading.Thread(target=_listener, args=(cfg, wake, stop), daemon=True),
                threading.Thread(target=_reaper, args=(cfg, stop), daemon=True)]
-    threads += [threading.Thread(target=_worker_loop, args=(cfg, storage, wake, stop, i)) for i in range(cfg.concurrency)]
+    threads += [threading.Thread(target=_worker_loop, args=(cfg, ctx, wake, stop, i)) for i in range(cfg.concurrency)]
     for t in threads:
         t.start()
-    log_event(logging.INFO, "worker started", id=cfg.worker_id, concurrency=cfg.concurrency)
+    log_event(logging.INFO, "worker started", id=cfg.worker_id, concurrency=cfg.concurrency,
+              kinds=steps.available_kinds(ctx))
     for t in threads[2:]:
         t.join()
 

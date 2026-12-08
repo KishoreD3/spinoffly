@@ -47,18 +47,21 @@ cd workers/media && DATABASE_URL=... pytest -q      # worker, incl. a full pipel
 
 1. Browser asks `POST /v1/uploads` → gets presigned part URLs, uploads 16 MB parts (4 in parallel) straight to storage.
 2. `POST /v1/videos/:id/complete` → finishes the upload and queues `video.probe`, `video.extract_audio`, `video.make_preview`.
-3. A Postgres trigger `NOTIFY`s idle workers, which claim jobs with `FOR UPDATE SKIP LOCKED`. Failures retry 3 times with backoff; stale locks are recovered.
-4. When every job for a video succeeds, the video becomes `ready`.
+3. `video.extract_audio` → `video.transcribe` (Sarvam batch job, ~10-minute chunks in parallel, word timestamps) → `video.find_clips` (Claude proposes 15–30 moments; the ranker snaps them to sentences, adjusts scores from the creator's own approve/skip history, keeps the best 9 that don't overlap, and makes 9:16 thumbnails) → `clip.write_versions` (hook + caption per platform in the creator's language).
+4. Each step queues the next in the same transaction as it finishes. A Postgres trigger `NOTIFY`s idle workers, which claim jobs with `FOR UPDATE SKIP LOCKED`. Failures retry 3 times with backoff; stale locks are recovered.
+5. Another language is written only when the creator taps it (`GET /v1/clips/:id/versions?language=tamil` queues it once; the UI polls).
 
-FFmpeg reads the source from a presigned URL, so workers never download whole files.
+FFmpeg reads sources from presigned URLs, so workers never download whole files. A worker without `SARVAM_API_KEY` or `ANTHROPIC_API_KEY` leaves those steps queued for a worker that has the key, instead of failing them.
+
+Storage: `previews/` and `thumbnails/` must be publicly readable (through the CDN in production); `sources/`, `audio/` and `transcripts/` stay private.
 
 ## Phases
 
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 1 | Foundation: monorepo, schema, API, upload pipeline, worker, all screens | Done |
-| 2 | Transcription (Sarvam), candidate finding and ranking (Claude), screens wired to the API | Next |
-| 3 | Clip editor, captions in 4 languages, face-tracked 9:16 render | |
+| 2 | Transcription (Sarvam), clip finding and ranking (Claude), captions in 4 languages, Upload and Clip Picker wired to the API | Done (add API keys to go live) |
+| 3 | Clip editor, face-tracked 9:16 render with burned-in captions | Next |
 | 4 | Publishing via posting service, calendar, scheduler | |
 | 5 | Sign-in (Better Auth), Razorpay billing, usage limits, beta | |
 
