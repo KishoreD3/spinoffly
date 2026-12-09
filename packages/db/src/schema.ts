@@ -12,7 +12,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 
-export const platform = pgEnum('platform', ['youtube', 'instagram', 'tiktok', 'linkedin']);
+export const platform = pgEnum('platform', ['youtube', 'instagram', 'tiktok', 'linkedin', 'x', 'facebook']);
 export const videoStatus = pgEnum('video_status', ['uploading', 'uploaded', 'processing', 'ready', 'failed']);
 export const clipStatus = pgEnum('clip_status', ['suggested', 'approved', 'skipped']);
 export const postStatus = pgEnum('post_status', ['draft', 'scheduled', 'publishing', 'posted', 'failed']);
@@ -36,6 +36,9 @@ export const users = pgTable('users', {
   id: uuid('id').primaryKey().defaultRandom(),
   email: text('email').notNull().unique(),
   name: text('name'),
+  image: text('image'),
+  /** The Better Auth identity (auth_user.id) this user signs in as. */
+  authUserId: text('auth_user_id').unique(),
   createdAt: ts('created_at').notNull().defaultNow(),
 });
 
@@ -45,6 +48,8 @@ export const workspaces = pgTable('workspaces', {
   name: text('name').notNull(),
   defaultLanguage: text('default_language').notNull().default('hinglish'),
   voiceSamples: jsonb('voice_samples').$type<string[]>().notNull().default([]),
+  plan: text('plan').$type<'free' | 'creator' | 'pro' | 'agency'>().notNull().default('free'),
+  country: text('country').notNull().default('IN'),
   /** Posting-service profile key, AES-256-GCM encrypted by the API. */
   postingProfileKeyEnc: text('posting_profile_key_enc'),
   postingProfileRef: text('posting_profile_ref'),

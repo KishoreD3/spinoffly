@@ -1,5 +1,6 @@
 import { clipVersions, clips, feedbackEvents, jobs, posts, socialAccounts, videos, workspaces, type Database } from '@spinoffly/db';
 import {
+  CAPTION_SOURCE,
   PLATFORMS,
   Platform,
   PostsQuery,
@@ -33,8 +34,6 @@ export interface PublishingDeps {
 const isUuid = (s: string | undefined): s is string =>
   !!s && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 
-/** TikTok gets the Instagram caption: both are short vertical video with the same caption limits. */
-const CAPTION_SOURCE: Record<Platform, Platform> = { instagram: 'instagram', youtube: 'youtube', linkedin: 'linkedin', tiktok: 'instagram' };
 
 /** A post may be scheduled up to a few minutes in the past (clock skew); later than that is a mistake. */
 const PAST_GRACE_MS = 5 * 60_000;

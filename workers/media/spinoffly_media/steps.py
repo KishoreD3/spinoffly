@@ -113,10 +113,24 @@ def make_preview(conn: psycopg.Connection, ctx: Context, job: Job) -> FollowUps 
 # ---------- Phase 2: transcription, clip finding, captions ----------
 
 def transcribe_video(conn: psycopg.Connection, ctx: Context, job: Job) -> FollowUps | None:
+    from . import usage
+    from .queue import Defer, Permanent
+
     video_id = job.payload["videoId"]
     v = _video(conn, video_id)
     if not v["audio_key"]:
         raise LookupError("audio not extracted yet")
+    # Check the plan with the real length (probe runs alongside audio extraction) before paying for STT.
+    probed = conn.execute("SELECT width IS NOT NULL, duration_seconds, status FROM videos WHERE id = %s", (video_id,)).fetchone()
+    if probed[2] == "failed":
+        return None
+    if not probed[0]:
+        raise Defer(3, "Waiting for the video's length")
+    reason = usage.refusal(conn, video_id, float(probed[1] or 0))
+    if reason:
+        conn.execute("UPDATE videos SET error = %s, updated_at = now() WHERE id = %s", (reason, video_id))
+        conn.commit()
+        raise Permanent(reason)
     with tempfile.TemporaryDirectory() as tmp:
         chunks = transcribe.split_audio(ctx.storage.presigned_get(v["audio_key"]), tmp)
         per_chunk = ctx.need_transcriber().transcribe([p for p, _ in chunks], v["language"])
@@ -438,7 +452,7 @@ def settle_video(conn: psycopg.Connection, video_id: str) -> None:
         """
         UPDATE videos v
            SET status = CASE WHEN s.failed > 0 THEN 'failed'::video_status ELSE 'ready'::video_status END,
-               error = CASE WHEN s.failed > 0 THEN 'A processing step failed' ELSE NULL END,
+               error = CASE WHEN s.failed > 0 THEN coalesce(v.error, 'A processing step failed') ELSE NULL END,
                updated_at = now()
           FROM (SELECT count(*) FILTER (WHERE status = 'failed') AS failed,
                        count(*) FILTER (WHERE status IN ('queued', 'running')) AS open

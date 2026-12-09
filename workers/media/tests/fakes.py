@@ -40,5 +40,5 @@ class FakeWriter:
 
     def write_versions(self, clips, language, voice_samples):
         self.version_calls.append((len(clips), language))
-        return [[Version(p, f"hook {i} {p}", f"caption {i} {p} in {language}") for p in ("instagram", "youtube", "linkedin")]
+        return [[Version(p, f"hook {i} {p}", f"caption {i} {p} in {language}") for p in ("instagram", "youtube", "linkedin", "x")]
                 for i, _ in enumerate(clips)]

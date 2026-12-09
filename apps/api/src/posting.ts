@@ -23,6 +23,10 @@ export interface PostingService {
 
 export class PostingServiceError extends Error {}
 
+/** Ayrshare's names for platforms that we name differently. */
+const FROM_AYRSHARE: Record<string, Platform> = { twitter: 'x' };
+const TO_AYRSHARE: Partial<Record<Platform, string>> = { x: 'twitter' };
+
 export const AYRSHARE_BASE = 'https://api.ayrshare.com/api';
 
 export function createAyrshare(apiKey: string, fetchImpl: typeof fetch = fetch, base = AYRSHARE_BASE): PostingService {
@@ -45,14 +49,15 @@ export function createAyrshare(apiKey: string, fetchImpl: typeof fetch = fetch, 
     async linkUrl(profileKey, redirect) {
       const r = await call<{ url: string }>('/profiles/generateJWT', {
         method: 'POST',
-        body: JSON.stringify({ profileKey, redirect, expiresIn: 30, allowedSocial: [...PLATFORMS] }),
+        body: JSON.stringify({ profileKey, redirect, expiresIn: 30, allowedSocial: PLATFORMS.map((p) => TO_AYRSHARE[p] ?? p) }),
       });
       return r.url;
     },
     async linkedAccounts(profileKey) {
       const r = await call<{ displayNames?: Record<string, unknown>[] }>('/user', { profileKey });
       return (r.displayNames ?? [])
-        .filter((d) => (PLATFORMS as readonly string[]).includes(String(d.platform)))
+        .map((d): Record<string, unknown> & { platform: string } => ({ ...d, platform: FROM_AYRSHARE[String(d.platform)] ?? String(d.platform) }))
+        .filter((d) => (PLATFORMS as readonly string[]).includes(d.platform))
         .map((d) => ({
           platform: d.platform as Platform,
           handle: String(d.username ?? d.displayName ?? d.platform),

@@ -783,3 +783,21 @@ td:last-child { color: var(--secondary); font-size: 12px; }
 :root { color-scheme: dark; }
 textarea, input { background: var(--bg); color: var(--ink); }
 textarea[readonly] { color: var(--secondary); }
+/* Phase 5: sign-in, account menu, usage */
+.signin-page { min-height: 100vh; display: grid; place-items: center; padding: 24px; background: var(--bg); }
+.signin-card { width: min(440px, 100%); padding: 36px 32px; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); display: grid; gap: 16px; }
+.signin-card .brand { display: flex; align-items: center; gap: 10px; color: var(--blue); font-size: 22px; font-weight: 700; }
+.signin-card .brand span { color: var(--ink); }
+.signin-card .brand-mark { width: 34px; height: 34px; }
+.signin-card h1 { margin: 6px 0 0; font-size: 26px; line-height: 1.25; }
+.signin-card p { margin: 0; color: var(--secondary); line-height: 1.5; }
+.signin-card small { color: var(--muted); text-align: center; }
+.plan-row { position: relative; }
+.plan-row img.avatar { object-fit: cover; }
+.user-menu { position: absolute; bottom: calc(100% + 8px); left: 0; right: 0; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); display: grid; gap: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, .35); z-index: 5; }
+.user-menu small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.user-menu button { height: 36px; border: 1px solid var(--line-dark); border-radius: 8px; background: transparent; color: var(--ink); cursor: pointer; }
+.usage-line { margin: -6px 0 18px; display: flex; align-items: center; gap: 7px; color: var(--secondary); font-size: 13px; }
+.usage-blocked { padding: 28px; }
+.usage-blocked h2 { margin: 0 0 8px; font-size: 19px; }
+.usage-blocked p { margin: 0; color: var(--secondary); }

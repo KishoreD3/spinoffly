@@ -50,7 +50,7 @@ def test_full_pipeline_produces_ranked_clips_with_captions(db, video_row, long_v
         "SELECT count(*) FROM clip_versions cv JOIN clips c ON c.id = cv.clip_id WHERE c.video_id = %s AND cv.language = 'hinglish'",
         (vid,),
     ).fetchone()[0]
-    assert n_versions == 9  # 3 clips x 3 platforms
+    assert n_versions == 12  # 3 clips x 4 platforms (Instagram, YouTube, LinkedIn, X)
     assert storage.uploaded[f"transcripts/{video_row['workspace_id']}/{vid}.json"] == "application/json"
 
 
@@ -131,7 +131,7 @@ def test_other_language_on_demand(db, video_row, long_video, tmp_path):
     db.commit()
     _drain(db, ctx)
     assert writer.version_calls[-1] == (1, "tamil")
-    assert db.execute("SELECT count(*) FROM clip_versions WHERE clip_id = %s AND language = 'tamil'", (clip_id,)).fetchone()[0] == 3
+    assert db.execute("SELECT count(*) FROM clip_versions WHERE clip_id = %s AND language = 'tamil'", (clip_id,)).fetchone()[0] == 4
     # Asking again does no new AI work.
     db.execute(
         "INSERT INTO jobs (kind, video_id, payload) VALUES ('clip.write_versions', %s, %s::jsonb)",

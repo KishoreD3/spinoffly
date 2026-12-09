@@ -15,8 +15,10 @@ LANGUAGE_NAMES = {
     "hinglish": "Hinglish (Hindi in Roman script mixed with English, as Indian creators write on Instagram)",
     "hindi": "Hindi in Devanagari script",
     "tamil": "Tamil in Tamil script",
+    "tanglish": "Tanglish (Tamil in Roman script mixed with English, as Tamil creators write on Instagram)",
 }
-PLATFORMS = ("instagram", "youtube", "linkedin")
+# Platforms that get their own caption. Facebook Reels and TikTok reuse the Instagram caption.
+PLATFORMS = ("instagram", "youtube", "linkedin", "x")
 
 
 @dataclass
@@ -104,7 +106,8 @@ VERSIONS_TOOL = {
 
 VERSIONS_SYSTEM = """You write posts for an Indian creator, in their voice. For each clip write one version per
 platform: instagram (Reels: punchy, 1–2 lines, up to 3 relevant hashtags at the end), youtube (Shorts title-style
-caption, under 90 characters, no hashtags), linkedin (2–4 short lines, professional, a takeaway, no hashtags).
+caption, under 90 characters, no hashtags), linkedin (2–4 short lines, professional, a takeaway, no hashtags),
+x (one line that makes people stop scrolling, under 240 characters including at most 1 hashtag).
 The hook is the on-screen text for the first 3 seconds, max 8 words. Never invent facts that are not in the clip."""
 
 

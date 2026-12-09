@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
-export const PLATFORMS = ['youtube', 'instagram', 'tiktok', 'linkedin'] as const;
-export const LANGUAGES = ['english', 'hinglish', 'hindi', 'tamil'] as const;
+export const PLATFORMS = ['youtube', 'instagram', 'facebook', 'linkedin', 'x', 'tiktok'] as const;
+export const LANGUAGES = ['english', 'hinglish', 'hindi', 'tamil', 'tanglish'] as const;
 export const CAPTION_STYLES = ['bold', 'minimal', 'boxed'] as const;
 
 export const Platform = z.enum(PLATFORMS);
@@ -34,6 +34,8 @@ export const CreateUploadBody = z.object({
   title: z.string().trim().min(1).max(200),
   contentType: z.enum(ALLOWED_VIDEO_TYPES),
   bytes: z.number().int().positive().max(MAX_UPLOAD_BYTES),
+  /** Read by the browser before upload, so an over-limit video is refused before any bytes move. */
+  durationSeconds: z.number().positive().max(24 * 3600).optional(),
 });
 export type CreateUploadBody = z.infer<typeof CreateUploadBody>;
 
@@ -111,7 +113,7 @@ export interface ClipDto {
 
 export interface ClipVersionDto {
   id: string;
-  platform: 'youtube' | 'instagram' | 'tiktok' | 'linkedin';
+  platform: Platform;
   language: string;
   hook: string;
   caption: string;
@@ -138,6 +140,8 @@ export interface VideoDto {
   previewUrl: string | null;
   language: string | null;
   createdAt: string;
+  /** Why processing stopped, when status is 'failed' (for example, over the plan's limit). */
+  error: string | null;
   /** Present on single-video reads: each pipeline job and its state. */
   steps?: { kind: string; status: 'queued' | 'running' | 'succeeded' | 'failed' }[];
 }
@@ -210,9 +214,26 @@ export interface AccountsResponse {
 export const DEFAULT_POST_TIMES: Record<Platform, number> = {
   instagram: 19 * 60 + 30,
   youtube: 18 * 60,
+  facebook: 20 * 60 + 30,
   linkedin: 9 * 60,
+  x: 13 * 60,
   tiktok: 20 * 60,
 };
+
+/** Platforms that get their own caption; the others reuse one of these. */
+export const CAPTION_SOURCE: Record<Platform, Platform> = {
+  instagram: 'instagram',
+  youtube: 'youtube',
+  linkedin: 'linkedin',
+  x: 'x',
+  facebook: 'instagram',
+  tiktok: 'instagram',
+};
+
+/** TikTok has been blocked in India since June 2020, so creators there are not offered it. */
+export function platformsFor(country: string): Platform[] {
+  return PLATFORMS.filter((p) => !(p === 'tiktok' && country === 'IN'));
+}
 
 const IST_OFFSET_MS = 330 * 60_000;
 
@@ -244,4 +265,85 @@ export function suggestSlots(
     }
   }
   return out;
+}
+
+// ---- Plans and usage (Phase 5) ----
+
+export const PLAN_IDS = ['free', 'creator', 'pro', 'agency'] as const;
+export type PlanId = (typeof PLAN_IDS)[number];
+
+export interface PlanLimits {
+  label: string;
+  /** Minutes of uploaded video per calendar month (IST). The free plan's allowance is for its one video. */
+  monthlyMinutes: number;
+  /** Longest single video. */
+  maxVideoMinutes: number;
+  /** Only the free plan: videos allowed in total. */
+  lifetimeVideos?: number;
+  priceInr: number | null;
+}
+
+/**
+ * Usage is counted in minutes of uploaded video, because transcription and AI writing scale with
+ * it (about ₹2 a minute). Rendering, languages, edits and posting are not counted.
+ */
+export const PLANS: Record<PlanId, PlanLimits> = {
+  free: { label: 'Free trial', monthlyMinutes: 60, maxVideoMinutes: 60, lifetimeVideos: 1, priceInr: null },
+  creator: { label: 'Creator', monthlyMinutes: 240, maxVideoMinutes: 120, priceInr: 999 },
+  pro: { label: 'Pro', monthlyMinutes: 720, maxVideoMinutes: 180, priceInr: 2499 },
+  agency: { label: 'Agency', monthlyMinutes: 2400, maxVideoMinutes: 240, priceInr: 6999 },
+};
+
+export interface UsageDto {
+  plan: PlanId;
+  usedMinutes: number;
+  limitMinutes: number;
+  maxVideoMinutes: number;
+  /** Free plan only: true once its one video has been used. */
+  trialUsed: boolean;
+  /** When the monthly allowance resets (start of next month, IST). */
+  resetsAt: string;
+}
+
+export interface MeDto {
+  /** Null in local development without sign-in. */
+  user: { name: string; email: string; image: string | null } | null;
+  workspace: { id: string; name: string; plan: PlanId; country: string; defaultLanguage: Language };
+  usage: UsageDto;
+  /** Sign-in methods this server offers. */
+  auth: { google: boolean };
+}
+
+/** Why a video of `minutes` can't be processed now, or null if it can. Shared by the API and the UI. */
+export function usageRefusal(usage: UsageDto, minutes: number): string | null {
+  const plan = PLANS[usage.plan];
+  if (usage.plan === 'free' && usage.trialUsed) return 'Your free video is used. Upgrade to keep making clips.';
+  if (minutes > plan.maxVideoMinutes) {
+    return `This video is ${Math.ceil(minutes)} min. ${plan.label} takes videos up to ${plan.maxVideoMinutes} min.`;
+  }
+  const left = Math.max(0, usage.limitMinutes - usage.usedMinutes);
+  if (minutes > left) {
+    return left <= 0
+      ? `You've used all ${formatMinutes(usage.limitMinutes)} this month.`
+      : `This video is ${Math.ceil(minutes)} min and you have ${formatMinutes(left)} left this month.`;
+  }
+  return null;
+}
+
+export function formatMinutes(minutes: number): string {
+  const m = Math.round(minutes);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  return m % 60 === 0 ? `${h} h` : `${h} h ${m % 60} min`;
+}
+
+/** Start of the current and next calendar month in IST, as UTC instants. */
+export function usageMonth(now: Date = new Date()): { start: Date; end: Date } {
+  const ist = new Date(now.getTime() + 330 * 60_000);
+  const y = ist.getUTCFullYear();
+  const m = ist.getUTCMonth();
+  return {
+    start: new Date(Date.UTC(y, m, 1) - 330 * 60_000),
+    end: new Date(Date.UTC(y, m + 1, 1) - 330 * 60_000),
+  };
 }

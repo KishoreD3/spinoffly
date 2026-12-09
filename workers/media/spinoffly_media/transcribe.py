@@ -16,12 +16,15 @@ from . import ffmpeg
 
 CHUNK_SECONDS = 600
 
-# Workspace language -> (Sarvam language code, Sarvam mode)
+# Workspace language -> (Sarvam language code, Sarvam mode).
+# Hinglish and Tanglish use `translit` (everything in Roman script), which is how those creators
+# write captions; burned-in captions come straight from these words. Hindi and Tamil keep native script.
 LANGUAGE_MODES: dict[str, tuple[str, str]] = {
     "english": ("en-IN", "transcribe"),
     "hindi": ("hi-IN", "transcribe"),
-    "hinglish": ("hi-IN", "codemix"),
+    "hinglish": ("hi-IN", "translit"),
     "tamil": ("ta-IN", "transcribe"),
+    "tanglish": ("ta-IN", "translit"),
 }
 
 

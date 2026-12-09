@@ -213,3 +213,12 @@ def test_reads_secrets_written_by_the_api():
     except FileNotFoundError:
         pytest.skip("node not installed")
     assert SECRETS.decrypt(stored) == "profile-xyz"
+
+
+def test_x_and_facebook_use_ayrshare_names_and_reels():
+    x = publish.ayrshare_body(req("x"))
+    assert x["platforms"] == ["twitter"]
+    fb = publish.ayrshare_body(req("facebook"))
+    assert fb["platforms"] == ["facebook"] and fb["faceBookOptions"] == {"reels": True, "title": "T" * 120}
+    ok = {"status": "success", "postIds": [{"platform": "twitter", "status": "success", "id": "17", "postUrl": "https://x.com/i/17"}]}
+    assert publish.parse_ayrshare(200, ok, "x") == PublishResult("17", "https://x.com/i/17")

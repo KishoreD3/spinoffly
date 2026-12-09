@@ -1,6 +1,7 @@
 import {
   UPLOAD_PART_BYTES,
   type AccountsResponse,
+  type MeDto,
   type Platform,
   type PostDto,
   type SchedulePostsBody,
@@ -16,6 +17,13 @@ import {
 
 const BASE = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8787';
 
+/** An HTTP error from the API, with its status (401 = signed out, 402 = over the plan's limit). */
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     ...init,
@@ -24,7 +32,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(body.error ?? `Request failed (${res.status})`);
+    throw new ApiError(body.error ?? `Request failed (${res.status})`, res.status);
   }
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
@@ -47,6 +55,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+  me: () => request<MeDto>('/v1/me'),
+  /** Starts Google sign-in: the API answers with Google's page, and Google returns the creator here. */
+  signInWithGoogle: () =>
+    request<{ url?: string }>('/api/auth/sign-in/social', {
+      method: 'POST',
+      body: JSON.stringify({ provider: 'google', callbackURL: `${window.location.origin}/` }),
+    }),
+  signOut: () => request<unknown>('/api/auth/sign-out', { method: 'POST', body: '{}' }),
   accounts: () => request<AccountsResponse>('/v1/social/accounts'),
   connectAccounts: () => request<{ url: string }>('/v1/social/connect', { method: 'POST' }),
   posts: (from: Date, to: Date) =>
@@ -67,11 +83,24 @@ export const api = {
  * Uploads a video straight to storage in 16 MB parts, 4 at a time, then starts processing.
  * `onProgress` receives 0–1. Failed parts are retried up to 3 times.
  */
-export async function uploadVideo(file: File, title: string, onProgress?: (fraction: number) => void) {
+/** The video's length in seconds, read by the browser from the file's header (no upload needed). */
+export function readDuration(file: File): Promise<number | null> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const el = document.createElement('video');
+    const done = (value: number | null) => { URL.revokeObjectURL(url); resolve(value); };
+    el.preload = 'metadata';
+    el.onloadedmetadata = () => done(Number.isFinite(el.duration) ? el.duration : null);
+    el.onerror = () => done(null);
+    el.src = url;
+  });
+}
+
+export async function uploadVideo(file: File, title: string, onProgress?: (fraction: number) => void, durationSeconds?: number | null) {
   const contentType = file.type === 'video/quicktime' ? 'video/quicktime' : 'video/mp4';
   const start = await request<CreateUploadResponse>('/v1/uploads', {
     method: 'POST',
-    body: JSON.stringify({ title, contentType, bytes: file.size }),
+    body: JSON.stringify({ title, contentType, bytes: file.size, ...(durationSeconds ? { durationSeconds } : {}) }),
   });
 
   const parts: { partNumber: number; etag: string }[] = [];

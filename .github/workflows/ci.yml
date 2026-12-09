@@ -12,6 +12,21 @@ concurrency:
 jobs:
   typescript:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: spinoffly
+          POSTGRES_PASSWORD: spinoffly
+          POSTGRES_DB: spinoffly
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U spinoffly"
+          --health-interval 5s
+          --health-retries 10
+    env:
+      # The sign-in and usage tests run against a real database.
+      TEST_DATABASE_URL: postgres://spinoffly:spinoffly@localhost:5432/spinoffly
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -21,6 +36,7 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
+      - run: pnpm --filter @spinoffly/db build && DATABASE_URL=$TEST_DATABASE_URL pnpm --filter @spinoffly/db migrate
       - run: pnpm test
       - run: pnpm build
 

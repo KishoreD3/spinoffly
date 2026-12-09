@@ -53,6 +53,10 @@ cd workers/media && DATABASE_URL=... pytest -q      # worker, incl. a full pipel
 6. Scheduling a clip (Clip Picker → Schedule this clip) creates one post per platform and one `post.publish` job that runs at the post's time. The worker waits for the clip's final render if needed, marks the post `publishing` before calling Ayrshare (so a crash can never post twice), and stores the post ID and link. Rejected posts fail with the platform's reason; outages retry. Rescheduling moves the job; deleting removes both. TikTok uses the Instagram caption.
 7. Another language is written only when the creator taps it (`GET /v1/clips/:id/versions?language=tamil` queues it once; the UI polls).
 
+Plans are counted in minutes of uploaded video per calendar month (IST): Free trial is one video up to 60 min; Creator 4 h (videos up to 2 h); Pro 12 h (3 h); Agency 40 h (4 h). The API refuses an over-limit video before upload, using the length the browser reads, and the worker checks again with the real length before transcription. Failed videos don't count. Until payments exist, set a workspace's plan with `UPDATE workspaces SET plan = 'creator' WHERE id = ...`.
+
+Sign-in is Better Auth with Google, inside the API, with its tables in Postgres (`auth_*`). The first sign-in creates the creator's workspace. `DEV_WORKSPACE_ID` still works locally and is refused in production.
+
 Posting uses Ayrshare (Business plan): each workspace gets its own Ayrshare profile, created the first time the creator taps Connect, and its profile key is stored AES-256-GCM encrypted with `SECRETS_KEY`. Suggested times are common Indian peak hours (IST) until analytics are connected.
 
 FFmpeg reads sources from presigned URLs, so workers never download whole files. A worker without `SARVAM_API_KEY` or `ANTHROPIC_API_KEY` leaves those steps queued for a worker that has the key, instead of failing them.
@@ -67,6 +71,7 @@ Storage: `previews/`, `thumbnails/` and `renders/` must be publicly readable (th
 | 2 | Transcription (Sarvam), clip finding and ranking (Claude), captions in 4 languages, Upload and Clip Picker wired to the API | Done (add API keys to go live) |
 | 3 | Clip editor (trim, caption style, hook, follow speaker), face-tracked 9:16 render with burned-in captions | Done |
 | 4 | Publishing through Ayrshare: account linking, schedule sheet, calendar, post now / reschedule / retry / delete | Done (add `AYRSHARE_API_KEY` and `SECRETS_KEY` to go live) |
-| 5 | Sign-in (Better Auth), Razorpay billing, usage limits, beta | Next |
+| 5a | Google sign-in (Better Auth), plans with monthly video hours, free first video, X and Facebook Reels, TikTok hidden in India, Tanglish | Done (add Google keys to go live) |
+| 5b | Deployment, then Razorpay payments when the account is ready | Next |
 
 Architecture and tech stack decisions: see the "Spinoffly — Architecture & Tech Stack" doc.

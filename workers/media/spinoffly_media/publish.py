@@ -63,16 +63,24 @@ class Publisher(Protocol):
     def publish(self, profile_key: str, request: PublishRequest) -> PublishResult: ...
 
 
+# Ayrshare's names for platforms we name differently.
+AYRSHARE_NAMES = {"x": "twitter"}
+
+
 def ayrshare_body(req: PublishRequest) -> dict[str, Any]:
-    body: dict[str, Any] = {"post": req.caption, "platforms": [req.platform], "mediaUrls": [req.video_url], "isVideo": True}
+    name = AYRSHARE_NAMES.get(req.platform, req.platform)
+    body: dict[str, Any] = {"post": req.caption, "platforms": [name], "mediaUrls": [req.video_url], "isVideo": True}
     if req.platform == "youtube":
         body["youTubeOptions"] = {"title": req.title[:100], "shorts": True, "visibility": "public"}
     elif req.platform == "instagram":
         body["instagramOptions"] = {"shareReelsFeed": True}
+    elif req.platform == "facebook":
+        body["faceBookOptions"] = {"reels": True, "title": req.title[:255]}
     return body
 
 
 def parse_ayrshare(status_code: int, data: dict[str, Any], platform: str) -> PublishResult:
+    platform = AYRSHARE_NAMES.get(platform, platform)
     # With a Profile-Key the result is wrapped in a `posts` array.
     entry = data["posts"][0] if isinstance(data.get("posts"), list) and data["posts"] else data
     for item in entry.get("postIds") or []:

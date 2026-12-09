@@ -1,6 +1,7 @@
 import { serve } from '@hono/node-server';
 import { createDb } from '@spinoffly/db';
 import { createApp } from './app.js';
+import { createAuth } from './auth.js';
 import { loadEnv } from './env.js';
 import { createAyrshare } from './posting.js';
 import { createSecrets } from './secrets.js';
@@ -8,7 +9,23 @@ import { createStorage } from './storage.js';
 
 const env = loadEnv();
 const { db, client } = createDb(env.DATABASE_URL);
+const google = env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET } : undefined;
+const auth = env.BETTER_AUTH_SECRET
+  ? createAuth({
+      databaseUrl: env.DATABASE_URL,
+      secret: env.BETTER_AUTH_SECRET,
+      baseURL: env.API_PUBLIC_URL,
+      webOrigin: env.WEB_ORIGIN,
+      google,
+      cookieDomain: env.AUTH_COOKIE_DOMAIN,
+      testPasswords: env.AUTH_TEST_PASSWORDS === '1',
+      production: env.NODE_ENV === 'production',
+    })
+  : null;
+if (!auth) console.log(JSON.stringify({ level: 'warn', message: 'BETTER_AUTH_SECRET not set: sign-in is off' }));
 const app = createApp({
+  auth,
+  googleSignIn: !!google,
   db,
   storage: createStorage(env),
   webOrigin: env.WEB_ORIGIN,

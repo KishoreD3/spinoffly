@@ -1,5 +1,5 @@
 import { zValidator } from './validate.js';
-import { clipVersions, clips, feedbackEvents, jobs, transcripts, videos, type Database } from '@spinoffly/db';
+import { clipVersions, clips, feedbackEvents, jobs, transcripts, videos, workspaces, type Database } from '@spinoffly/db';
 import {
   CaptionEditBody,
   ClipActionBody,
@@ -8,6 +8,9 @@ import {
   CompleteUploadBody,
   CreateUploadBody,
   UPLOAD_PART_BYTES,
+  usageRefusal,
+  type Language,
+  type MeDto,
   VersionsQuery,
   type ClipDto,
   type CreateUploadResponse,
@@ -22,16 +25,21 @@ import { HTTPException } from 'hono/http-exception';
 import { requestId } from 'hono/request-id';
 import { secureHeaders } from 'hono/secure-headers';
 import { timing } from 'hono/timing';
-import { requireWorkspace, type AuthVars } from './auth.js';
+import { requireWorkspace, type Auth, type AuthVars } from './auth.js';
 import { UPLOAD_PIPELINE, enqueueJobs, enqueueRender } from './jobs.js';
 import { publishingRoutes, type PublishingDeps } from './publishing.js';
 import type { Storage } from './storage.js';
+import { usageFor } from './usage.js';
 
 export interface AppDeps {
   db: Database;
   storage: Storage;
   webOrigin: string;
   devWorkspaceId?: string;
+  /** Better Auth; null when sign-in is not configured (local development). */
+  auth?: Auth | null;
+  /** True when Google sign-in is configured. */
+  googleSignIn?: boolean;
   /** Posting service and secrets; null or absent until their keys are set. */
   posting?: PublishingDeps['posting'];
   now?: () => Date;
@@ -55,6 +63,7 @@ export function createApp(deps: AppDeps) {
     previewUrl: v.previewKey ? storage.publicUrl(v.previewKey) : null,
     language: v.language,
     createdAt: v.createdAt.toISOString(),
+    error: v.error,
   });
 
   /** Ownership check shared by clip routes: returns the clip's video and workspace, or null. */
@@ -80,13 +89,41 @@ export function createApp(deps: AppDeps) {
 
   app.get('/health', (c) => c.json({ ok: true }));
 
+  // Sign-in, sign-out, Google callback: handled by Better Auth.
+  if (deps.auth) {
+    const auth = deps.auth;
+    app.on(['GET', 'POST'], '/api/auth/*', (c) => auth.handler(c.req.raw));
+  }
+
   const v1 = new Hono<{ Variables: AuthVars }>();
-  v1.use('*', requireWorkspace(deps.devWorkspaceId));
+  v1.use('*', requireWorkspace({ db, auth: deps.auth, devWorkspaceId: deps.devWorkspaceId }));
+
+  /** Who is signed in, their workspace, plan and this month's usage. */
+  v1.get('/me', async (c) => {
+    const workspaceId = c.get('workspaceId');
+    const [[ws], usage] = await Promise.all([
+      db.select().from(workspaces).where(eq(workspaces.id, workspaceId)).limit(1),
+      usageFor(db, workspaceId, deps.now?.()),
+    ]);
+    if (!ws) throw new HTTPException(404, { message: 'Workspace not found' });
+    const user = c.get('authUser');
+    const me: MeDto = {
+      user: user ? { name: user.name, email: user.email, image: user.image ?? null } : null,
+      workspace: { id: ws.id, name: ws.name, plan: ws.plan, country: ws.country, defaultLanguage: ws.defaultLanguage as Language },
+      usage,
+      auth: { google: !!deps.googleSignIn },
+    };
+    c.header('Cache-Control', 'no-store');
+    return c.json(me);
+  });
 
   // Start a direct-to-storage multipart upload.
   v1.post('/uploads', zValidator('json', CreateUploadBody), async (c) => {
     const body = c.req.valid('json');
     const workspaceId = c.get('workspaceId');
+    // Refuse over-limit videos before any bytes move. The worker checks again with the real length.
+    const refusal = usageRefusal(await usageFor(db, workspaceId, deps.now?.()), (body.durationSeconds ?? 0) / 60);
+    if (refusal) throw new HTTPException(402, { message: refusal });
     const ext = body.contentType === 'video/quicktime' ? 'mov' : 'mp4';
     const videoId = crypto.randomUUID();
     const sourceKey = `sources/${workspaceId}/${videoId}.${ext}`;
@@ -102,6 +139,8 @@ export function createApp(deps: AppDeps) {
         sourceKey,
         sourceBytes: body.bytes,
         contentType: body.contentType,
+        // The browser's reading until the worker probes the file; it counts toward usage meanwhile.
+        durationSeconds: body.durationSeconds?.toFixed(3) ?? null,
       }),
     ]);
 
