@@ -801,3 +801,17 @@ textarea[readonly] { color: var(--secondary); }
 .usage-blocked { padding: 28px; }
 .usage-blocked h2 { margin: 0 0 8px; font-size: 19px; }
 .usage-blocked p { margin: 0; color: var(--secondary); }
+/* Version card actions, final video, coming soon */
+.version-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.version-actions .text-link { padding: 0; border: 0; background: none; color: var(--blue); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.final-video .btn { text-align: center; text-decoration: none; display: flex; justify-content: center; align-items: center; gap: 8px; }
+.coming-soon { padding: 32px; display: grid; gap: 10px; max-width: 640px; }
+.coming-soon h2 { margin: 0; font-size: 20px; }
+.coming-soon p { margin: 0; color: var(--secondary); line-height: 1.55; }
+.stat-grid-real { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 28px; }
+@media (max-width: 760px) { .stat-grid-real { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.recent-videos .schedule-row button { margin-left: auto; }
+.plan-card .plan-note { color: var(--muted); font-size: 12px; }
+.recent-videos .schedule-row { display: flex; align-items: center; gap: 12px; flex-wrap: nowrap; }
+.recent-videos .schedule-row > div { flex: 1; min-width: 0; }
+.recent-videos .schedule-row > div small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }

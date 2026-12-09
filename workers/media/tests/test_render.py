@@ -110,6 +110,8 @@ def test_render_job_makes_a_vertical_captioned_clip(db, video_row, long_video, t
 
     assert run_one(db, Context(storage=storage), "test-worker")
     status, key = db.execute("SELECT render_status, render_key FROM clips WHERE id = %s", (clip_id,)).fetchone()
+    render_cost = db.execute("SELECT paise FROM usage_costs WHERE clip_id = %s AND kind = 'render'", (clip_id,)).fetchone()
+    assert render_cost and render_cost[0] >= 1
     assert status == "ready" and key.startswith(f"renders/{ws}/{clip_id}")
 
     out = storage.sources[key]

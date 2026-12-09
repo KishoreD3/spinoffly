@@ -34,6 +34,7 @@ export const CreateUploadBody = z.object({
   title: z.string().trim().min(1).max(200),
   contentType: z.enum(ALLOWED_VIDEO_TYPES),
   bytes: z.number().int().positive().max(MAX_UPLOAD_BYTES),
+  language: Language.optional(),
   /** Read by the browser before upload, so an over-limit video is refused before any bytes move. */
   durationSeconds: z.number().positive().max(24 * 3600).optional(),
 });
@@ -267,57 +268,123 @@ export function suggestSlots(
   return out;
 }
 
-// ---- Plans and usage (Phase 5) ----
+// ---- Plans, costs and usage (Phase 5) ----
+//
+// The rule: a creator pays before anything is spent, and can never cost more than half of what
+// they paid (after the payment fee). Hours are the limit creators see; the spending cap is the
+// safety net that makes a loss on any creator impossible.
 
-export const PLAN_IDS = ['free', 'creator', 'pro', 'agency'] as const;
+export const PLAN_IDS = ['none', 'trial', 'creator', 'pro', 'agency'] as const;
 export type PlanId = (typeof PLAN_IDS)[number];
 
 export interface PlanLimits {
   label: string;
-  /** Minutes of uploaded video per calendar month (IST). The free plan's allowance is for its one video. */
+  /** Minutes of uploaded video per calendar month (IST); for the one-time trial, in total. */
   monthlyMinutes: number;
   /** Longest single video. */
   maxVideoMinutes: number;
-  /** Only the free plan: videos allowed in total. */
+  /** One-time plans: videos allowed in total. */
   lifetimeVideos?: number;
   priceInr: number | null;
+  /** Paid once, not monthly. */
+  oneTime?: boolean;
+  /** Creators per workspace. Seats beyond 1 are not built yet, so those plans are not on sale. */
+  seats: number;
+}
+
+export const PLANS: Record<PlanId, PlanLimits> = {
+  none: { label: 'No plan', monthlyMinutes: 0, maxVideoMinutes: 0, priceInr: null, seats: 1 },
+  trial: { label: 'Try it', monthlyMinutes: 30, maxVideoMinutes: 30, lifetimeVideos: 1, priceInr: 99, oneTime: true, seats: 1 },
+  creator: { label: 'Creator', monthlyMinutes: 240, maxVideoMinutes: 120, priceInr: 999, seats: 1 },
+  pro: { label: 'Pro', monthlyMinutes: 720, maxVideoMinutes: 180, priceInr: 2499, seats: 3 },
+  agency: { label: 'Agency', monthlyMinutes: 2400, maxVideoMinutes: 240, priceInr: 6999, seats: 10 },
+};
+
+/**
+ * What each paid step costs us, in paise (₹1 = 100 paise). Check against the providers' pages
+ * and the real bills; the server refuses to start if a change here makes any plan unprofitable.
+ */
+export const COST_RATES = {
+  /** Sarvam batch speech-to-text, pay as you go: ₹0.49 a minute. */
+  sttPaisePerMinute: 49,
+  /** Claude Sonnet: $2 / $10 per million input / output tokens, at ₹88 to the dollar. */
+  aiInputPaisePerMillionTokens: 17_600,
+  aiOutputPaisePerMillionTokens: 88_000,
+  /** Worker time while rendering a final clip. */
+  renderPaisePerSecond: 2,
+  /** Payment fee (about 2% plus GST on the fee). */
+  paymentFee: 0.0236,
+  /** The least we keep of every rupee a creator pays, after the fee. */
+  marginFloor: 0.5,
+} as const;
+
+/**
+ * Upper estimates checked before spending. One minute of video covers transcription, clip
+ * finding, captions in one language and the final renders (about ₹0.85 at current rates).
+ */
+export const COST_ESTIMATES = {
+  perVideoMinutePaise: 100,
+  /** Captions in one more language for a set of clips. */
+  perLanguagePaise: 300,
+  /** One final render, per second of clip (face tracking and encoding). */
+  perRenderSecondPaise: 3,
+} as const;
+
+/** The most a plan's creator may cost us per period, so we keep at least half after the fee. */
+export function costCapPaise(plan: PlanId): number {
+  const price = PLANS[plan].priceInr;
+  if (!price) return 0;
+  return Math.floor(price * 100 * (1 - COST_RATES.marginFloor - COST_RATES.paymentFee));
 }
 
 /**
- * Usage is counted in minutes of uploaded video, because transcription and AI writing scale with
- * it (about ₹2 a minute). Rendering, languages, edits and posting are not counted.
+ * Problems that would make a plan lose money: its hours, at the estimated cost per minute, must
+ * fit inside its cap. Run by the tests and when the API starts.
  */
-export const PLANS: Record<PlanId, PlanLimits> = {
-  free: { label: 'Free trial', monthlyMinutes: 60, maxVideoMinutes: 60, lifetimeVideos: 1, priceInr: null },
-  creator: { label: 'Creator', monthlyMinutes: 240, maxVideoMinutes: 120, priceInr: 999 },
-  pro: { label: 'Pro', monthlyMinutes: 720, maxVideoMinutes: 180, priceInr: 2499 },
-  agency: { label: 'Agency', monthlyMinutes: 2400, maxVideoMinutes: 240, priceInr: 6999 },
-};
+export function planMarginProblems(): string[] {
+  const problems: string[] = [];
+  for (const id of PLAN_IDS) {
+    const plan = PLANS[id];
+    if (!plan.priceInr) continue;
+    const worst = plan.monthlyMinutes * COST_ESTIMATES.perVideoMinutePaise;
+    if (worst > costCapPaise(id)) {
+      problems.push(`${plan.label}: ${plan.monthlyMinutes} min could cost ₹${worst / 100}, above its cap of ₹${costCapPaise(id) / 100}`);
+    }
+  }
+  return problems;
+}
 
 export interface UsageDto {
   plan: PlanId;
+  /** Minutes this month (IST), or in total for the one-time trial. */
   usedMinutes: number;
   limitMinutes: number;
   maxVideoMinutes: number;
-  /** Free plan only: true once its one video has been used. */
+  /** One-time plans: true once their videos are used. */
   trialUsed: boolean;
-  /** When the monthly allowance resets (start of next month, IST). */
-  resetsAt: string;
+  /** What this creator has cost us this period, and the most they may. */
+  spentPaise: number;
+  capPaise: number;
+  /** When the monthly allowance resets (start of next month, IST); null for one-time plans. */
+  resetsAt: string | null;
 }
 
-export interface MeDto {
-  /** Null in local development without sign-in. */
-  user: { name: string; email: string; image: string | null } | null;
-  workspace: { id: string; name: string; plan: PlanId; country: string; defaultLanguage: Language };
-  usage: UsageDto;
-  /** Sign-in methods this server offers. */
-  auth: { google: boolean };
+/** Why a paid step costing about `estimatePaise` can't run now, or null. */
+export function spendRefusal(usage: UsageDto, estimatePaise: number): string | null {
+  if (usage.plan === 'none') return 'Choose a plan to start. Try it is ₹99 for one video.';
+  if (usage.spentPaise + estimatePaise > usage.capPaise) {
+    return PLANS[usage.plan].oneTime
+      ? 'Your trial is used up. Choose a plan to keep going.'
+      : "You've reached this month's limit for your plan. It resets on the 1st.";
+  }
+  return null;
 }
 
-/** Why a video of `minutes` can't be processed now, or null if it can. Shared by the API and the UI. */
+/** Why a video of `minutes` can't be processed now, or null. Shared by the API and the UI. */
 export function usageRefusal(usage: UsageDto, minutes: number): string | null {
   const plan = PLANS[usage.plan];
-  if (usage.plan === 'free' && usage.trialUsed) return 'Your free video is used. Upgrade to keep making clips.';
+  if (usage.plan === 'none') return 'Choose a plan to start. Try it is ₹99 for one video.';
+  if (plan.lifetimeVideos !== undefined && usage.trialUsed) return 'Your trial video is used. Choose a plan to keep making clips.';
   if (minutes > plan.maxVideoMinutes) {
     return `This video is ${Math.ceil(minutes)} min. ${plan.label} takes videos up to ${plan.maxVideoMinutes} min.`;
   }
@@ -327,7 +394,7 @@ export function usageRefusal(usage: UsageDto, minutes: number): string | null {
       ? `You've used all ${formatMinutes(usage.limitMinutes)} this month.`
       : `This video is ${Math.ceil(minutes)} min and you have ${formatMinutes(left)} left this month.`;
   }
-  return null;
+  return spendRefusal(usage, Math.ceil(minutes) * COST_ESTIMATES.perVideoMinutePaise);
 }
 
 export function formatMinutes(minutes: number): string {
@@ -347,3 +414,32 @@ export function usageMonth(now: Date = new Date()): { start: Date; end: Date } {
     end: new Date(Date.UTC(y, m + 1, 1) - 330 * 60_000),
   };
 }
+
+export interface MeDto {
+  /** Null in local development without sign-in. */
+  user: { name: string; email: string; image: string | null } | null;
+  workspace: { id: string; name: string; plan: PlanId; country: string; defaultLanguage: Language };
+  usage: UsageDto;
+  /** Sign-in methods this server offers. */
+  auth: { google: boolean };
+  /** Automatic posting is switched on once enough creators pay for the posting service. */
+  features: { autoPosting: boolean };
+}
+
+export const WorkspaceUpdateBody = z
+  .object({
+    defaultLanguage: Language.optional(),
+    voiceSamples: z.array(z.string().trim().min(1).max(2200)).max(10).optional(),
+  })
+  .refine((b) => b.defaultLanguage !== undefined || b.voiceSamples !== undefined, 'Nothing to change');
+export type WorkspaceUpdateBody = z.infer<typeof WorkspaceUpdateBody>;
+
+export interface DashboardDto {
+  videosThisMonth: number;
+  clipsFound: number;
+  clipsApproved: number;
+  postsUpcoming: number;
+  postsLive: number;
+  recentVideos: VideoDto[];
+}
+

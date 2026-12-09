@@ -9,6 +9,11 @@ import {
   CreateUploadBody,
   UPLOAD_PART_BYTES,
   usageRefusal,
+  spendRefusal,
+  usageMonth,
+  COST_ESTIMATES,
+  WorkspaceUpdateBody,
+  type DashboardDto,
   type Language,
   type MeDto,
   VersionsQuery,
@@ -17,7 +22,7 @@ import {
   type VersionsResponse,
   type VideoDto,
 } from '@spinoffly/shared';
-import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, ne, sql } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
@@ -40,6 +45,8 @@ export interface AppDeps {
   auth?: Auth | null;
   /** True when Google sign-in is configured. */
   googleSignIn?: boolean;
+  /** Automatic posting; off until enough creators pay for the posting service. */
+  autoPosting?: boolean;
   /** Posting service and secrets; null or absent until their keys are set. */
   posting?: PublishingDeps['posting'];
   now?: () => Date;
@@ -112,9 +119,57 @@ export function createApp(deps: AppDeps) {
       workspace: { id: ws.id, name: ws.name, plan: ws.plan, country: ws.country, defaultLanguage: ws.defaultLanguage as Language },
       usage,
       auth: { google: !!deps.googleSignIn },
+      features: { autoPosting: !!deps.autoPosting },
     };
     c.header('Cache-Control', 'no-store');
     return c.json(me);
+  });
+
+  /** Refuse a paid step before it is queued if it would take the creator past their plan's cap. */
+  const ensureBudget = async (workspaceId: string, estimatePaise: number) => {
+    const refusal = spendRefusal(await usageFor(db, workspaceId, deps.now?.()), estimatePaise);
+    if (refusal) throw new HTTPException(402, { message: refusal });
+  };
+
+  /** Default caption language and the creator's past captions (the writer matches their voice). */
+  v1.patch('/workspace', zValidator('json', WorkspaceUpdateBody), async (c) => {
+    const body = c.req.valid('json');
+    await db
+      .update(workspaces)
+      .set({
+        ...(body.defaultLanguage ? { defaultLanguage: body.defaultLanguage } : {}),
+        ...(body.voiceSamples ? { voiceSamples: body.voiceSamples } : {}),
+      })
+      .where(eq(workspaces.id, c.get('workspaceId')));
+    return c.body(null, 204);
+  });
+
+  /** Real numbers for the dashboard, in one round trip. */
+  v1.get('/dashboard', async (c) => {
+    const workspaceId = c.get('workspaceId');
+    const now = deps.now?.() ?? new Date();
+    const { start } = usageMonth(now);
+    const [[counts], recent] = await Promise.all([
+      db.execute<{ videos: number; found: number; approved: number; upcoming: number; live: number }>(sql`
+        SELECT
+          (SELECT count(*)::int FROM videos WHERE workspace_id = ${workspaceId} AND created_at >= ${start.toISOString()}::timestamptz AND status <> 'uploading') AS videos,
+          (SELECT count(*)::int FROM clips c JOIN videos v ON v.id = c.video_id WHERE v.workspace_id = ${workspaceId}) AS found,
+          (SELECT count(*)::int FROM clips c JOIN videos v ON v.id = c.video_id WHERE v.workspace_id = ${workspaceId} AND c.status = 'approved') AS approved,
+          (SELECT count(*)::int FROM posts WHERE workspace_id = ${workspaceId} AND status IN ('scheduled', 'publishing') AND scheduled_at >= ${now.toISOString()}::timestamptz) AS upcoming,
+          (SELECT count(*)::int FROM posts WHERE workspace_id = ${workspaceId} AND status = 'posted') AS live
+      `),
+      db.select().from(videos).where(and(eq(videos.workspaceId, workspaceId), ne(videos.status, 'uploading'))).orderBy(desc(videos.createdAt)).limit(5),
+    ]);
+    const dto: DashboardDto = {
+      videosThisMonth: counts?.videos ?? 0,
+      clipsFound: counts?.found ?? 0,
+      clipsApproved: counts?.approved ?? 0,
+      postsUpcoming: counts?.upcoming ?? 0,
+      postsLive: counts?.live ?? 0,
+      recentVideos: recent.map(toVideoDto),
+    };
+    c.header('Cache-Control', 'no-store');
+    return c.json(dto);
   });
 
   // Start a direct-to-storage multipart upload.
@@ -139,6 +194,7 @@ export function createApp(deps: AppDeps) {
         sourceKey,
         sourceBytes: body.bytes,
         contentType: body.contentType,
+        language: body.language ?? null,
         // The browser's reading until the worker probes the file; it counts toward usage meanwhile.
         durationSeconds: body.durationSeconds?.toFixed(3) ?? null,
       }),
@@ -240,6 +296,8 @@ export function createApp(deps: AppDeps) {
     const { action } = c.req.valid('json');
     const workspaceId = c.get('workspaceId');
     const status = action === 'approve' ? 'approved' : action === 'skip' ? 'skipped' : 'suggested';
+    // Approving renders the final clip (up to 90 s): check the plan's spending room first.
+    if (action === 'approve') await ensureBudget(workspaceId, 90 * COST_ESTIMATES.perRenderSecondPaise);
 
     const result = await db.transaction(async (tx) => {
       const [owned] = await tx
@@ -312,6 +370,7 @@ export function createApp(deps: AppDeps) {
     const id = uuidParam(c.req.param('id'));
     const body = c.req.valid('json');
     const workspaceId = c.get('workspaceId');
+    await ensureBudget(workspaceId, Math.ceil(body.endSeconds - body.startSeconds) * COST_ESTIMATES.perRenderSecondPaise);
     const result = await db.transaction(async (tx) => {
       const [owned] = await tx
         .select({ clip: clips, duration: videos.durationSeconds })
@@ -374,6 +433,7 @@ export function createApp(deps: AppDeps) {
     }
 
     // Queue the work unless the same request is already waiting or running.
+    await ensureBudget(c.get('workspaceId'), COST_ESTIMATES.perLanguagePaise);
     await db.transaction(async (tx) => {
       const [open] = await tx
         .select({ id: jobs.id })
@@ -427,7 +487,7 @@ export function createApp(deps: AppDeps) {
     return c.json(result);
   });
 
-  v1.route('/', publishingRoutes({ db, storage, webOrigin: deps.webOrigin, posting: deps.posting ?? null, now: deps.now }));
+  v1.route('/', publishingRoutes({ db, storage, webOrigin: deps.webOrigin, posting: deps.posting ?? null, autoPosting: !!deps.autoPosting, now: deps.now }));
 
   app.route('/v1', v1);
 

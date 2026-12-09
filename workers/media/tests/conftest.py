@@ -78,7 +78,8 @@ def db():
 def video_row(db):
     user_id, ws_id, video_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     db.execute("INSERT INTO users (id, email) VALUES (%s, %s)", (user_id, f"{user_id}@test.dev"))
-    db.execute("INSERT INTO workspaces (id, owner_id, name) VALUES (%s, %s, 'Test')", (ws_id, user_id))
+    # A paying creator: nothing is processed without a plan.
+    db.execute("INSERT INTO workspaces (id, owner_id, name, plan) VALUES (%s, %s, 'Test', 'creator')", (ws_id, user_id))
     db.execute(
         "INSERT INTO videos (id, workspace_id, title, status, source_key) VALUES (%s, %s, 'Ep 1', 'processing', %s)",
         (video_id, ws_id, f"sources/{ws_id}/{video_id}.mp4"),

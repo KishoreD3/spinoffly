@@ -28,6 +28,8 @@ export interface PublishingDeps {
   webOrigin: string;
   /** Null until AYRSHARE_API_KEY and SECRETS_KEY are set: scheduling still works, posts wait. */
   posting: { service: PostingService; secrets: Secrets } | null;
+  /** Off: creators download clips and post themselves; scheduling and linking are refused. */
+  autoPosting: boolean;
   now?: () => Date;
 }
 
@@ -95,7 +97,12 @@ export function publishingRoutes(deps: PublishingDeps) {
     return rows.filter((r): r is { platform: Platform; at: Date } => r.at !== null);
   };
 
+  const requireAutoPosting = () => {
+    if (!deps.autoPosting) throw new HTTPException(403, { message: 'Automatic posting is not switched on yet. Download the clip and post it yourself.' });
+  };
+
   const requirePosting = () => {
+    requireAutoPosting();
     if (!deps.posting) throw new HTTPException(503, { message: 'Posting is not set up on this server yet' });
     return deps.posting;
   };
@@ -178,6 +185,7 @@ export function publishingRoutes(deps: PublishingDeps) {
    * waits for the clip's final render if it is not ready yet. Scheduling a clip approves it.
    */
   app.post('/posts', zValidator('json', SchedulePostsBody), async (c) => {
+    requireAutoPosting();
     const body = c.req.valid('json');
     const workspaceId = c.get('workspaceId');
 

@@ -1,6 +1,7 @@
 // Drizzle mirror of migrations/0000_init.sql. Keep both in sync; the SQL file is the source of truth.
 import {
   bigint,
+  bigserial,
   integer,
   jsonb,
   numeric,
@@ -48,7 +49,8 @@ export const workspaces = pgTable('workspaces', {
   name: text('name').notNull(),
   defaultLanguage: text('default_language').notNull().default('hinglish'),
   voiceSamples: jsonb('voice_samples').$type<string[]>().notNull().default([]),
-  plan: text('plan').$type<'free' | 'creator' | 'pro' | 'agency'>().notNull().default('free'),
+  plan: text('plan').$type<'none' | 'trial' | 'creator' | 'pro' | 'agency'>().notNull().default('none'),
+  planStartedAt: ts('plan_started_at').notNull().defaultNow(),
   country: text('country').notNull().default('IN'),
   /** Posting-service profile key, AES-256-GCM encrypted by the API. */
   postingProfileKeyEnc: text('posting_profile_key_enc'),
@@ -201,3 +203,18 @@ export const subscriptions = pgTable('subscriptions', {
   renewsAt: ts('renews_at'),
   createdAt: ts('created_at').notNull().defaultNow(),
 });
+
+/** What each paid step cost us, in paise. */
+export const usageCosts = pgTable(
+  'usage_costs',
+  {
+    id: bigserial('id', { mode: 'number' }).primaryKey(),
+    workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+    videoId: uuid('video_id').references(() => videos.id, { onDelete: 'set null' }),
+    clipId: uuid('clip_id').references(() => clips.id, { onDelete: 'set null' }),
+    kind: text('kind').$type<'stt' | 'ai' | 'render'>().notNull(),
+    paise: integer('paise').notNull(),
+    detail: jsonb('detail').$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: ts('created_at').notNull().defaultNow(),
+  },
+);

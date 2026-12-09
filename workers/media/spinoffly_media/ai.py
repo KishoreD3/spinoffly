@@ -119,9 +119,19 @@ class ClaudeClipWriter:
     def __init__(self, api_key: str, find_model: str, caption_model: str) -> None:
         import anthropic  # lazy: tests use a fake writer
 
+        import threading
+
         self._client = anthropic.Anthropic(api_key=api_key, max_retries=4, timeout=180)
         self._find_model = find_model
         self._caption_model = caption_model
+        # Token counts per worker thread, read by the step that made the call to record its cost.
+        self._local = threading.local()
+
+    def take_usage(self) -> tuple[int, int]:
+        """Input and output tokens used by this thread since the last call."""
+        used = getattr(self._local, "usage", (0, 0))
+        self._local.usage = (0, 0)
+        return used
 
     def _tool_call(self, model: str, system: str, tool: dict[str, Any], prompt: str, max_tokens: int) -> dict[str, Any]:
         msg = self._client.messages.create(
@@ -132,6 +142,8 @@ class ClaudeClipWriter:
             tool_choice={"type": "tool", "name": tool["name"]},
             messages=[{"role": "user", "content": prompt}],
         )
+        before = getattr(self._local, "usage", (0, 0))
+        self._local.usage = (before[0] + msg.usage.input_tokens, before[1] + msg.usage.output_tokens)
         for block in msg.content:
             if block.type == "tool_use":
                 return block.input  # type: ignore[return-value]

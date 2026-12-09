@@ -111,6 +111,10 @@ def _reaper(cfg: Config, stop: threading.Event) -> None:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    from .usage import margin_problems
+
+    if problems := margin_problems():
+        raise SystemExit("Plans could lose money: " + "; ".join(problems))
     cfg = Config.from_env()
     ctx = build_context(cfg)
     wake, stop = threading.Event(), threading.Event()

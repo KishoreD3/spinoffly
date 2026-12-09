@@ -53,7 +53,7 @@ cd workers/media && DATABASE_URL=... pytest -q      # worker, incl. a full pipel
 6. Scheduling a clip (Clip Picker → Schedule this clip) creates one post per platform and one `post.publish` job that runs at the post's time. The worker waits for the clip's final render if needed, marks the post `publishing` before calling Ayrshare (so a crash can never post twice), and stores the post ID and link. Rejected posts fail with the platform's reason; outages retry. Rescheduling moves the job; deleting removes both. TikTok uses the Instagram caption.
 7. Another language is written only when the creator taps it (`GET /v1/clips/:id/versions?language=tamil` queues it once; the UI polls).
 
-Plans are counted in minutes of uploaded video per calendar month (IST): Free trial is one video up to 60 min; Creator 4 h (videos up to 2 h); Pro 12 h (3 h); Agency 40 h (4 h). The API refuses an over-limit video before upload, using the length the browser reads, and the worker checks again with the real length before transcription. Failed videos don't count. Until payments exist, set a workspace's plan with `UPDATE workspaces SET plan = 'creator' WHERE id = ...`.
+Pay first, never at a loss. Nothing is processed without a plan: **Try it** is ₹99 for one video up to 30 min, **Creator** ₹999 a month for 4 h (videos up to 2 h). Pro (₹2,499, 12 h) and Agency (₹6,999, 40 h) open with team seats. Every paid step (Sarvam minutes, Claude tokens, render seconds) is recorded in `usage_costs`, and a creator can never cost more than half of what they paid after the payment fee: the API and the worker check that cap before each paid step, and both refuse to start if a change to `COST_RATES` would let any plan lose money. Rates live in `packages/shared/src/index.ts` (mirrored in `workers/media/spinoffly_media/usage.py`; a test keeps them equal). Until payments exist, switch a plan on by hand after the creator pays: `UPDATE workspaces SET plan = 'trial', plan_started_at = now() WHERE id = ...`.
 
 Sign-in is Better Auth with Google, inside the API, with its tables in Postgres (`auth_*`). The first sign-in creates the creator's workspace. `DEV_WORKSPACE_ID` still works locally and is refused in production.
 
@@ -72,6 +72,8 @@ Storage: `previews/`, `thumbnails/` and `renders/` must be publicly readable (th
 | 3 | Clip editor (trim, caption style, hook, follow speaker), face-tracked 9:16 render with burned-in captions | Done |
 | 4 | Publishing through Ayrshare: account linking, schedule sheet, calendar, post now / reschedule / retry / delete | Done (add `AYRSHARE_API_KEY` and `SECRETS_KEY` to go live) |
 | 5a | Google sign-in (Better Auth), plans with monthly video hours, free first video, X and Facebook Reels, TikTok hidden in India, Tanglish | Done (add Google keys to go live) |
-| 5b | Deployment, then Razorpay payments when the account is ready | Next |
+| 5b | Pay-first plans (₹99 Try it), per-creator cost ledger and spending cap, automatic-posting switch (download + copy caption while off), real dashboard, saved voice and language | Done |
+| 5c | Account deletion, admin page, monitoring, rate limits; then deployment and real-key testing | Next |
+| 5d | Razorpay, team seats, emails | When the Razorpay account is ready |
 
 Architecture and tech stack decisions: see the "Spinoffly — Architecture & Tech Stack" doc.

@@ -2,7 +2,7 @@
 
 // Ported from the Figma Make prototype (AI Creator Producer Dashboard). Screens use sample data in Phase 1;
 // Phase 2 replaces the sample constants with data from `@/lib/api`, screen by screen.
-import { CAPTION_SOURCE, PIPELINE_STEPS, PLANS, formatMinutes, platformsFor, usageRefusal, type AccountsResponse, type MeDto, type ClipDto, type ClipVersionDto, type Language, type Platform, type PostDto, type VideoDto } from '@spinoffly/shared';
+import { CAPTION_SOURCE, PIPELINE_STEPS, PLANS, formatMinutes, platformsFor, usageRefusal, type AccountsResponse, type MeDto, type ClipDetailDto, type ClipDto, type ClipVersionDto, type DashboardDto, type Language, type Platform, type PostDto, type VideoDto } from '@spinoffly/shared';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ApiError, api, readDuration, uploadVideo } from '@/lib/api';
 
@@ -91,9 +91,19 @@ const navItems: { id: Screen; label: string; icon: IconName; soon?: boolean }[] 
   { id: 'clips', label: 'Clip Picker', icon: 'clips' },
   { id: 'publish', label: 'Publish', icon: 'calendar' },
   { id: 'debrief', label: 'Debrief', icon: 'chart', soon: true },
-  { id: 'ideas', label: 'Ideas', icon: 'bulb' },
+  { id: 'ideas', label: 'Ideas', icon: 'bulb', soon: true },
   { id: 'settings', label: 'Settings', icon: 'settings' },
 ];
+
+/** Sidebar strip of linked platforms; hidden while automatic posting is off (nothing is linked). */
+function ConnectedStrip() {
+  const { me } = useMe();
+  const accounts = useAccounts();
+  if (me && !me.features.autoPosting) return null;
+  const linked = new Set(accounts?.accounts.map(a => a.platform));
+  const shown = platformsFor(me?.workspace.country ?? 'IN');
+  return <><p className="side-label">CONNECTED</p><div className="connected-icons">{shown.map(p => <span key={p} className={me && !linked.has(p) ? 'muted-platform' : ''}><Icon name={p} size={16} /></span>)}</div></>;
+}
 
 function UserRow() {
   const { me } = useMe();
@@ -102,7 +112,7 @@ function UserRow() {
   const initials = name.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
   const plan = me ? PLANS[me.workspace.plan].label : 'Creator';
   const signOut = async () => { await api.signOut().catch(() => undefined); window.location.href = '/'; };
-  return <div className="plan-row">{me?.user?.image ? <img className="avatar" src={me.user.image} alt="" referrerPolicy="no-referrer" /> : <div className="avatar">{initials}</div>}<div><strong>{plan}{me?.workspace.plan === 'free' ? '' : ' plan'}</strong><small>{name}</small></div>
+  return <div className="plan-row">{me?.user?.image ? <img className="avatar" src={me.user.image} alt="" referrerPolicy="no-referrer" /> : <div className="avatar">{initials}</div>}<div><strong>{me?.workspace.plan === 'none' ? 'No plan yet' : `${plan}${me?.workspace.plan === 'trial' ? '' : ' plan'}`}</strong><small>{name}</small></div>
     {me?.user && <button className="icon-button" aria-label="Account menu" aria-expanded={open} onClick={() => setOpen(o => !o)}><Icon name="more" size={17} /></button>}
     {open && <div className="user-menu" role="menu"><small>{me?.user?.email}</small><button role="menuitem" onClick={signOut}>Sign out</button></div>}</div>;
 }
@@ -141,8 +151,7 @@ function Sidebar({ screen, setScreen }: { screen: Screen; setScreen: (s: Screen)
       </button>)}
     </nav>
     <div className="sidebar-bottom">
-      <p className="side-label">CONNECTED</p>
-      <div className="connected-icons"><span><Icon name="youtube" size={16} /></span><span><Icon name="instagram" size={16} /></span><span><Icon name="facebook" size={16} /></span><span><Icon name="linkedin" size={16} /></span><span><Icon name="x" size={16} /></span></div>
+      <ConnectedStrip />
       <button className="setup-link" onClick={() => setScreen('onboarding')}>Account setup <Icon name="chevron" size={15} /></button>
       <UserRow />
     </div>
@@ -226,7 +235,14 @@ function PlatformVersionCard({ item, onSave }: { item: { platform: string; time:
   const [saving, setSaving] = useState(false);
   const [caption, setCaption] = useState(item.caption);
   useEffect(() => setCaption(item.caption), [item.caption]);
-  const label = item.platform === 'Instagram' ? 'Instagram Reels' : item.platform === 'YouTube' ? 'YouTube Shorts' : 'LinkedIn post';
+  const label = ({ Instagram: 'Instagram Reels', YouTube: 'YouTube Shorts', LinkedIn: 'LinkedIn post', X: 'X post' } as Record<string, string>)[item.platform] ?? item.platform;
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    // YouTube uses the hook as the title; the others take the caption.
+    await navigator.clipboard?.writeText(item.platform === 'YouTube' && item.hook ? `${item.hook}\n\n${caption}` : caption).catch(() => undefined);
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1500);
+  };
   const save = async () => {
     if (onSave && caption !== item.caption) {
       setSaving(true);
@@ -234,7 +250,7 @@ function PlatformVersionCard({ item, onSave }: { item: { platform: string; time:
     }
     setEditing(false);
   };
-  return <article className="version-card"><div className="version-heading"><div><PlatformIcon platform={item.platform} /><strong>{label}</strong></div><span>{item.time}</span></div>{item.hook && !editing && <p className="version-hook">“{item.hook}”</p>}{editing ? <><textarea className="caption-edit" aria-label={`${label} caption`} value={caption} onChange={e => setCaption(e.target.value)} /><Button variant="secondary" onClick={save}>{saving ? 'Saving…' : 'Save'}</Button></> : <p>{caption}</p>}<button className="icon-button" aria-label={`Edit ${item.platform} caption`} onClick={() => setEditing(true)}><Icon name="edit" size={17} /></button></article>;
+  return <article className="version-card"><div className="version-heading"><div><PlatformIcon platform={item.platform} /><strong>{label}</strong></div><span>{item.time}</span></div>{item.hook && !editing && <p className="version-hook">“{item.hook}”</p>}{editing ? <><textarea className="caption-edit" aria-label={`${label} caption`} value={caption} onChange={e => setCaption(e.target.value)} /><Button variant="secondary" onClick={save}>{saving ? 'Saving…' : 'Save'}</Button></> : <p>{caption}</p>}<div className="version-actions"><button className="text-link" onClick={copy}>{copied ? 'Copied' : 'Copy caption'}</button><button className="icon-button" aria-label={`Edit ${item.platform} caption`} onClick={() => setEditing(true)}><Icon name="edit" size={17} /></button></div></article>;
 }
 
 function Toast({ message, action, onAction, onDismiss }: { message: string; action?: string; onAction?: () => void; onDismiss?: () => void }) {
@@ -250,7 +266,39 @@ function SectionHeading({ title, action }: { title: string; action?: ReactNode }
 }
 
 function EmptyUpload({ setScreen }: { setScreen: (s: Screen) => void }) {
-  return <section className="empty-upload"><span className="empty-icon"><Icon name="upload" size={28} /></span><h2>Upload your first long video</h2><p>Drop in a podcast, vlog, or talk. Spinoffly will find the moments your audience is most likely to care about.</p><Button onClick={() => setScreen('upload')}>Choose a video</Button><small>MP4 or MOV · up to 2 hours</small></section>;
+  return <section className="empty-upload"><span className="empty-icon"><Icon name="upload" size={28} /></span><h2>Upload your first long video</h2><p>Drop in a podcast, vlog, or talk. Spinoffly finds the moments worth clipping and writes captions in your language.</p><Button onClick={() => setScreen('upload')}>Choose a video</Button><small>MP4 or MOV</small></section>;
+}
+
+function ComingSoon({ title, heading, body }: { title: string; heading: string; body: string }) {
+  return <div><PageTitle title={title} /><section className="card coming-soon"><Badge>Coming soon</Badge><h2>{heading}</h2><p>{body}</p></section></div>;
+}
+
+/** The signed-in dashboard: only real numbers. */
+function RealDashboard({ me, setScreen, onOpenVideo }: { me: MeDto; setScreen: (s: Screen) => void; onOpenVideo: (id: string) => void }) {
+  const [data, setData] = useState<DashboardDto | null>(null);
+  const upcoming = useUpcoming();
+  useEffect(() => { api.dashboard().then(setData).catch(() => undefined); }, []);
+  const first = me.user?.name?.split(' ')[0] ?? 'there';
+  const u = me.usage;
+  const left = Math.max(0, u.limitMinutes - u.usedMinutes);
+  const statusLabel: Record<VideoDto['status'], string> = { uploading: 'Uploading', uploaded: 'Uploaded', processing: 'Finding clips', ready: 'Clips ready', failed: 'Failed' };
+  return <div>
+    <PageTitle title={`Hi, ${first}.`} description={u.plan === 'none' ? 'Choose a plan to start: your first video is ₹99.' : `${PLANS[u.plan].label}: ${formatMinutes(left)} of video left${u.plan === 'trial' ? '' : ' this month'}.`} action={<Button onClick={() => setScreen('upload')} icon="upload">Upload video</Button>} />
+    {!data ? <div className="skeleton version-skeleton" /> : data.recentVideos.length === 0 ? <EmptyUpload setScreen={setScreen} /> : <>
+      <div className="stat-grid-real">
+        <StatTile label="Videos this month" value={String(data.videosThisMonth)} sub={`${formatMinutes(u.usedMinutes)} used`} />
+        <StatTile label="Clips found" value={String(data.clipsFound)} sub="across all videos" />
+        <StatTile label="Clips approved" value={String(data.clipsApproved)} sub="final videos made on approval" />
+        {me.features.autoPosting
+          ? <StatTile label="Posts" value={String(data.postsUpcoming)} sub={`upcoming · ${data.postsLive} live`} />
+          : <StatTile label="Video left" value={formatMinutes(left)} sub={u.resetsAt ? 'resets on the 1st' : 'on this plan'} />}
+      </div>
+      <SectionHeading title="Recent videos" />
+      <div className="card schedule-list recent-videos">{data.recentVideos.map(v => <div className="schedule-row" key={v.id}><span className="platform-icon"><Icon name="play" size={17} /></span><div><strong>{v.title}</strong><small>{new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' }).format(new Date(v.createdAt))}{v.durationSeconds ? ` · ${formatMinutes(v.durationSeconds / 60)}` : ''}{v.status === 'failed' && v.error ? ` · ${v.error}` : ''}</small></div><Badge tone={v.status === 'ready' ? 'blue' : v.status === 'failed' ? 'orange' : 'neutral'}>{statusLabel[v.status]}</Badge>{v.status === 'ready' && <Button variant="secondary" onClick={() => { onOpenVideo(v.id); setScreen('clips'); }}>Open clips</Button>}</div>)}</div>
+      {me.features.autoPosting && <><SectionHeading title="Upcoming posts" action={<button className="text-link" onClick={() => setScreen('publish')}>Open calendar <Icon name="arrow" size={15} /></button>} />
+        <div className="card schedule-list">{!upcoming || upcoming.length === 0 ? <p className="panel-helper">Nothing scheduled for the next 7 days.</p> : upcoming.slice(0, 5).map(p => <div className="schedule-row" key={p.id}><PlatformIcon platform={PLATFORM_LABELS[p.platform]} /><div><strong>{p.title}</strong><small>{p.scheduledAt ? fmtWhen(p.scheduledAt, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : ''}</small></div><Badge tone={statusTone(STATUS_LABELS[p.status])}>{STATUS_LABELS[p.status]}</Badge></div>)}</div></>}
+    </>}
+  </div>;
 }
 
 const DEMO_SCHEDULE = [
@@ -271,7 +319,13 @@ function useUpcoming() {
   return upcoming;
 }
 
-function Dashboard({ setScreen, demoEmpty = false }: { setScreen: (s: Screen) => void; demoEmpty?: boolean }) {
+function Dashboard({ setScreen, demoEmpty = false, onOpenVideo }: { setScreen: (s: Screen) => void; demoEmpty?: boolean; onOpenVideo: (id: string) => void }) {
+  const { me } = useMe();
+  if (me && !demoEmpty) return <RealDashboard me={me} setScreen={setScreen} onOpenVideo={onOpenVideo} />;
+  return <SampleDashboard setScreen={setScreen} demoEmpty={demoEmpty} />;
+}
+
+function SampleDashboard({ setScreen, demoEmpty }: { setScreen: (s: Screen) => void; demoEmpty: boolean }) {
   const upcoming = useUpcoming();
   if (demoEmpty) return <div><PageTitle title="Good morning, Arjun." /><EmptyUpload setScreen={setScreen} /></div>;
   return <div>
@@ -287,8 +341,22 @@ function Dashboard({ setScreen, demoEmpty = false }: { setScreen: (s: Screen) =>
 }
 
 function Onboarding({ setScreen }: { setScreen: (s: Screen) => void }) {
-  const [step, setStep] = useState(1);
+  const { me, refresh } = useMe();
+  const skipConnect = !!me && !me.features.autoPosting;
+  const [step, setStep] = useState(skipConnect ? 2 : 1);
   const [language, setLanguage] = useState('Hinglish');
+  const [samples, setSamples] = useState('');
+  const [saving, setSaving] = useState(false);
+  const saveVoice = async () => {
+    if (!me) { setScreen('dashboard'); return; }
+    setSaving(true);
+    try {
+      const voiceSamples = samples.split('\n').map(l => l.trim()).filter(Boolean).slice(0, 10);
+      await api.updateWorkspace({ ...(LANGUAGE_CODES[language] ? { defaultLanguage: LANGUAGE_CODES[language] } : {}), ...(voiceSamples.length ? { voiceSamples } : {}) });
+      refresh();
+      setStep(3);
+    } catch (e) { setToast(e instanceof Error ? e.message : 'Could not save'); } finally { setSaving(false); }
+  };
   const [toast, setToast] = useState('');
   const accounts = useAccounts();
   const linked = new Set(accounts?.accounts.map(a => PLATFORM_LABELS[a.platform]));
@@ -300,10 +368,10 @@ function Onboarding({ setScreen }: { setScreen: (s: Screen) => void }) {
     ['X', 'Post the clip with a one-line hook.'],
   ].map(([p, note]) => [p, note, linked.has(p)] as const);
   return <div className="onboarding">
-    <PageTitle eyebrow="WELCOME TO SPINOFFLY" title="Turn one video into a week of posts." description="Ranked for your audience, not for virality." />
-    <div className="stepper">{['Connect', 'Your voice', 'First upload'].map((label, i) => <button key={label} className={step === i + 1 ? 'active' : ''} onClick={() => setStep(i + 1)}><span>{i + 1}</span>{label}</button>)}</div>
+    <PageTitle eyebrow="WELCOME TO SPINOFFLY" title="Turn one video into a week of posts." description="Clips ranked by what you keep, with captions in your voice and your language." />
+    <div className="stepper">{['Connect', 'Your voice', 'First upload'].map((label, i) => (skipConnect && i === 0 ? null : <button key={label} className={step === i + 1 ? 'active' : ''} onClick={() => setStep(i + 1)}><span>{skipConnect ? i : i + 1}</span>{label}</button>))}</div>
     {step === 1 && <><div className="connect-grid">{platforms.map(([p, note, connected]) => <article className="connect-card" key={p}><PlatformIcon platform={p} /><div><h3>{p}</h3><p>{note}</p></div>{connected ? <Badge tone="blue"><Icon name="check" size={14} /> Connected</Badge> : <Button variant="secondary" onClick={() => setScreen('settings')}>Connect</Button>}</article>)}</div><p className="approval-note"><Icon name="check" size={16} /> Spinoffly never posts without your approval.</p><div className="form-footer"><span /><Button onClick={() => setStep(2)}>Continue to your voice <Icon name="arrow" size={16} /></Button></div></>}
-    {step === 2 && <div className="card onboarding-form"><p className="eyebrow">YOUR DEFAULT CAPTION LANGUAGE</p><h2>How do you naturally speak to your audience?</h2><LanguagePills selected={language} onSelect={setLanguage} includeOther /><label className="field-label" htmlFor="past-captions">Paste 3 past captions or links</label><textarea id="past-captions" placeholder={'Ek honest baat about brand deals…\nhttps://instagram.com/reel/your-post\nPricing ka simple formula jo actually kaam karta hai…'} /><p className="helper">Spinoffly uses these to learn your rhythm, vocabulary, and how much Hinglish you use.</p><div className="form-footer"><Button variant="secondary" onClick={() => setStep(1)}>Back</Button><Button onClick={() => setScreen('dashboard')}>Save voice & continue</Button></div></div>}
+    {step === 2 && <div className="card onboarding-form"><p className="eyebrow">YOUR DEFAULT CAPTION LANGUAGE</p><h2>How do you naturally speak to your audience?</h2><LanguagePills selected={language} onSelect={setLanguage} /><label className="field-label" htmlFor="past-captions">Paste 3 past captions, one per line</label><textarea id="past-captions" value={samples} onChange={e => setSamples(e.target.value)} placeholder={'Ek honest baat about brand deals…\nPricing ka simple formula jo actually kaam karta hai…\nRate card share kar raha hoon 👇'} /><p className="helper">Spinoffly writes captions in this voice: your rhythm, your words, and how much English you mix in.</p><div className="form-footer">{skipConnect ? <span /> : <Button variant="secondary" onClick={() => setStep(1)}>Back</Button>}<Button onClick={saveVoice}>{saving ? 'Saving…' : 'Save voice & continue'}</Button></div></div>}
     {step === 3 && <EmptyUpload setScreen={setScreen} />}
     {toast && <Toast message={toast} onDismiss={() => setToast('')} />}
   </div>;
@@ -327,7 +395,6 @@ function activeStep(video: VideoDto): number {
 
 function Upload({ setScreen, notify, onVideo }: { setScreen: (screen: Screen) => void; notify: (message: string) => void; onVideo: (id: string) => void }) {
   const [language, setLanguage] = useState('Hinglish');
-  const [clips, setClips] = useState('Auto');
   const [file, setFile] = useState<File | null>(null);
   const [dragging, setDragging] = useState(false);
   const [phase, setPhase] = useState<{ active: number; pct: number; error?: string } | null>(null);
@@ -354,7 +421,7 @@ function Upload({ setScreen, notify, onVideo }: { setScreen: (screen: Screen) =>
     const title = file.name.replace(/\.[^.]+$/, '').slice(0, 200) || 'Untitled video';
     setPhase({ active: 0, pct: 0 });
     try {
-      const video = await uploadVideo(file, title, pct => setPhase({ active: 0, pct }), duration);
+      const video = await uploadVideo(file, title, pct => setPhase({ active: 0, pct }), duration, LANGUAGE_CODES[language]);
       onVideo(video.id);
       setPhase({ active: 1, pct: 1 });
       // Poll until the clips are ready; the screen updates as each step finishes.
@@ -372,17 +439,17 @@ function Upload({ setScreen, notify, onVideo }: { setScreen: (screen: Screen) =>
   };
 
   const usage = me?.usage;
-  const usageLine = !usage ? null : usage.plan === 'free'
-    ? (usage.trialUsed ? 'Your free video is used.' : `Free trial: one video, up to ${usage.maxVideoMinutes} min.`)
+  const usageLine = !usage || usage.plan === 'none' ? null : usage.plan === 'trial'
+    ? (usage.trialUsed ? 'Your trial video is used.' : `Try it: one video, up to ${usage.maxVideoMinutes} min.`)
     : `${PLANS[usage.plan].label}: ${formatMinutes(usage.usedMinutes)} of ${formatMinutes(usage.limitMinutes)} used this month · videos up to ${formatMinutes(usage.maxVideoMinutes)}.`;
   return <div><PageTitle eyebrow="NEW PROJECT" title="Upload a long video" description="Spinoffly transcribes it, finds the moments worth clipping, and ranks them by what you tend to keep." />
     {usageLine && !(blocked && !phase) && <p className="usage-line"><Icon name="clock" size={15} /> {usageLine}</p>}
-    {!phase && blocked ? <section className="card usage-blocked"><h2>{blocked}</h2><p>Paid plans include 4 to 40 hours of video a month. Upgrades open soon; your clips, captions and schedule stay as they are.</p></section>
+    {!phase && blocked ? <section className="card usage-blocked"><h2>{blocked}</h2><p>{usage?.plan === 'none' ? 'Your first video costs ₹99, up to 30 minutes. The Creator plan is ₹999 a month for 4 hours of video.' : 'The Creator plan is ₹999 a month for 4 hours of video.'} Plans are switched on by hand during the beta; ask us and we'll set yours up.</p></section>
     : !phase ? <><section className={`upload-zone ${dragging ? 'dragging' : ''}`} onDragOver={e => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={e => { e.preventDefault(); setDragging(false); pick(e.dataTransfer.files[0]); }}>
       <span className="empty-icon"><Icon name="upload" size={28} /></span><h2>{file ? file.name : 'Drop your video here'}</h2><p>{file ? `${(file.size / 1024 ** 2).toFixed(0)} MB${duration ? ` · ${formatMinutes(duration / 60)}` : ''} · ready to upload` : `MP4, MOV · up to ${formatMinutes(usage?.maxVideoMinutes ?? 120)} · 10 GB max`}</p>
       <input ref={input} type="file" accept="video/mp4,video/quicktime" hidden onChange={e => pick(e.target.files?.[0])} />
       <Button variant="secondary" onClick={() => input.current?.click()}>{file ? 'Choose a different file' : 'Choose from computer'}</Button></section>
-      <section className="card upload-options"><div className="option-row"><div><strong>Target platforms</strong><small>Choose where these clips will go</small></div><div className="check-group">{platformsFor(me?.workspace.country ?? 'IN').map(p => <label key={p}><input type="checkbox" defaultChecked={p !== 'tiktok'} /><PlatformIcon platform={PLATFORM_LABELS[p]} />{PLATFORM_LABELS[p]}</label>)}</div></div><div className="option-row"><div><strong>Caption language</strong><small>You can change this per platform later</small></div><LanguagePills selected={language} onSelect={setLanguage} /></div><div className="option-row"><div><strong>Number of clips</strong><small>Spinoffly only suggests moments worth posting</small></div><div className="pill-group">{['5', '10', 'Auto'].map(n => <button className={clips === n ? 'selected' : ''} onClick={() => setClips(n)} key={n}>{n}</button>)}</div></div><div className="upload-submit"><Button onClick={start}>{file ? 'Find my best clips' : 'Choose a video first'}</Button></div></section></>
+      <section className="card upload-options"><div className="option-row"><div><strong>Spoken language</strong><small>How you talk in this video. Captions in other languages can be added later.</small></div><LanguagePills selected={language} onSelect={setLanguage} /></div><div className="upload-submit"><Button onClick={start}>{file ? 'Find my best clips' : 'Choose a video first'}</Button></div></section></>
       : <><Processing title={file?.name.replace(/\.[^.]+$/, '') ?? 'video'} active={phase.active} uploadPct={phase.pct} error={phase.error} />{phase.error && <div className="upload-submit"><Button variant="secondary" onClick={() => setPhase(null)}>Try again</Button></div>}</>}
   </div>;
 }
@@ -480,7 +547,7 @@ function ClipPicker({ setScreen, demoLoading = false, videoId, onEdit }: { setSc
     if (clip) act(clip, 'restore', 'Skip undone');
   };
 
-  useEffect(() => { if (!clips[0]?.demo && clips.length) api.slots(['instagram', 'youtube', 'linkedin']).then(setSlots).catch(() => undefined); }, [clips]);
+  useEffect(() => { if (me?.features.autoPosting && !clips[0]?.demo && clips.length) api.slots(['instagram', 'youtube', 'linkedin']).then(setSlots).catch(() => undefined); }, [clips]);
 
   if (demoLoading || loading) return <Skeleton type="clips" />;
 
@@ -494,7 +561,7 @@ function ClipPicker({ setScreen, demoLoading = false, videoId, onEdit }: { setSc
       .sort((a, b) => Object.keys(PLATFORM_ORDER).indexOf(a.platform) - Object.keys(PLATFORM_ORDER).indexOf(b.platform))
       .map(v => ({
       key: v.id,
-      item: { platform: PLATFORM_ORDER[v.platform]!.label, time: slots[v.platform] ? fmtWhen(slots[v.platform]!, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '', caption: v.caption, hook: v.hook },
+      item: { platform: PLATFORM_ORDER[v.platform]!.label, time: !me?.features.autoPosting ? '' : slots[v.platform] ? fmtWhen(slots[v.platform]!, { weekday: 'short', hour: 'numeric', minute: '2-digit' }) : '', caption: v.caption, hook: v.hook },
       save: async (caption: string) => {
         await api.saveCaption(v.id, caption);
         setVersions(s => ({ ...s, versions: s.versions.map(x => (x.id === v.id ? { ...x, caption } : x)) }));
@@ -508,11 +575,54 @@ function ClipPicker({ setScreen, demoLoading = false, videoId, onEdit }: { setSc
     <div className="picker-layout"><section className="clip-list">{shown.map(clip => clip.status === 'skipped' ? <div className="skipped-row" key={clip.id}><span>“{clip.title}” skipped</span><button onClick={() => act(clip, 'restore', 'Clip restored')}>Undo</button></div> : <ClipCard key={clip.id} clip={clip} selected={current?.id === clip.id} approved={clip.status === 'approved'} onSelect={() => setSelected(clip.id)} onApprove={() => act(clip, 'approve', 'Clip approved')} onSkip={() => act(clip, 'skip', 'Clip skipped')} onTrim={() => { onEdit(clip.demo ? null : clip.id); setScreen('editor'); }} />)}{!expanded && below > 0 && <button className="more-clips" onClick={() => setExpanded(true)}>+ {below} more clips <Icon name="chevron" size={16} /></button>}</section>
       <aside className="versions-panel">
         {video?.previewUrl && current?.start !== undefined && <video key={current.id} className="panel-preview" src={`${video.previewUrl}#t=${current.start},${current.end}`} poster={current.thumbnail} controls playsInline preload="none" />}
-        <div className="panel-top"><div><p className="eyebrow">SELECTED CLIP</p><h2>One clip, three native versions</h2></div><LanguagePills selected={languageLabel} onSelect={setLanguageLabel} /></div>
+        <div className="panel-top"><div><p className="eyebrow">SELECTED CLIP</p><h2>One clip, a version for each platform</h2></div><LanguagePills selected={languageLabel} onSelect={setLanguageLabel} /></div>
         <div className="versions-list">{versions.pending && !isDemo ? <><div className="skeleton version-skeleton" /><div className="skeleton version-skeleton" /><div className="skeleton version-skeleton" /><p className="panel-helper">Writing captions in {languageLabel}…</p></> : cards.map(c => <PlatformVersionCard key={c.key} item={c.item} onSave={c.save} />)}</div>
-        <Button variant="dark" className="full-button" onClick={() => (isDemo ? setToast('Upload a video to schedule real clips') : versions.versions.length ? setScheduling(true) : setToast(`Captions in ${languageLabel} are still being written`))}>Schedule this clip <Icon name="arrow" size={17} /></Button><p className="panel-helper"><Icon name="clock" size={15} /> Suggested times are common peak hours in India; you can change each one.</p></aside></div>
+        {me && !me.features.autoPosting && current && !isDemo
+          ? <FinalVideo clipId={current.id} onApproved={() => setStatus(current.id, 'approved')} onError={setToast} />
+          : <><Button variant="dark" className="full-button" onClick={() => (isDemo ? setToast('Upload a video to schedule real clips') : versions.versions.length ? setScheduling(true) : setToast(`Captions in ${languageLabel} are still being written`))}>Schedule this clip <Icon name="arrow" size={17} /></Button><p className="panel-helper"><Icon name="clock" size={15} /> Suggested times are common peak hours in India; you can change each one.</p></>}
+      </aside></div>
     {scheduling && current && <ScheduleSheet country={me?.workspace.country ?? 'IN'} clip={current} language={language} captionPlatforms={versions.versions.map(v => v.platform)} onClose={() => setScheduling(false)} onScheduled={posts => { setScheduling(false); setStatus(current.id, 'approved'); setToast(`${posts.length} post${posts.length > 1 ? 's' : ''} scheduled`); }} />}
     {toast && <Toast message={toast} action={toast === 'Clip skipped' ? 'Undo' : toast.endsWith('scheduled') ? 'Open calendar' : undefined} onAction={toast === 'Clip skipped' ? undo : () => setScreen('publish')} onDismiss={() => setToast('')} />}
+  </div>;
+}
+
+/** With automatic posting off: make the final video, then download it and post it with the copied caption. */
+function FinalVideo({ clipId, onApproved, onError }: { clipId: string; onApproved: () => void; onError: (m: string) => void }) {
+  const [state, setState] = useState<{ status: ClipDetailDto['renderStatus']; url: string | null } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const poll = useCallback(async () => {
+    const d = await api.clip(clipId);
+    setState({ status: d.renderStatus, url: d.renderUrl });
+    return d.renderStatus;
+  }, [clipId]);
+  useEffect(() => {
+    let stop = false;
+    setState(null);
+    const tick = async () => {
+      const status = await poll().catch(() => null);
+      if (!stop && (status === 'queued' || status === 'rendering')) window.setTimeout(tick, 2500);
+    };
+    tick();
+    return () => { stop = true; };
+  }, [poll]);
+  const make = async () => {
+    setBusy(true);
+    try {
+      await api.clipAction(clipId, 'approve');
+      onApproved();
+      for (let i = 0; i < 120; i++) {
+        const status = await poll();
+        if (status === 'ready' || status === 'failed') break;
+        await new Promise(r => setTimeout(r, 2500));
+      }
+    } catch (e) { onError(e instanceof Error ? e.message : 'Could not make the video'); } finally { setBusy(false); }
+  };
+  const status = state?.status;
+  return <div className="final-video">
+    {status === 'ready' && state?.url
+      ? <a className="btn btn-dark full-button" href={state.url} download>Download final video <Icon name="arrow" size={17} /></a>
+      : <Button variant="dark" className="full-button" onClick={busy || status === 'queued' || status === 'rendering' ? undefined : make}>{busy || status === 'queued' || status === 'rendering' ? 'Making the final video…' : status === 'failed' ? 'Try making the video again' : 'Get the final video'}</Button>}
+    <p className="panel-helper"><Icon name="check" size={15} /> 1080×1920 with your captions burned in. Copy each caption above and post the video yourself; automatic posting turns on soon.</p>
   </div>;
 }
 
@@ -785,6 +895,12 @@ function PostDrawer({ post, onClose, onChanged, onDeleted }: { post: PostDto; on
 }
 
 function Publish({ setScreen, demoEmpty = false }: { setScreen: (screen: Screen) => void; demoEmpty?: boolean }) {
+  const { me } = useMe();
+  if (me && !me.features.autoPosting && !demoEmpty) return <ComingSoon title="Publish" heading="Automatic posting is switched off for now" body="Get each final video from the Clip Picker, copy the caption written for each platform, and post it yourself. Scheduling to YouTube Shorts, Instagram and Facebook Reels, LinkedIn and X from this calendar turns on soon." />;
+  return <LivePublish setScreen={setScreen} demoEmpty={demoEmpty} />;
+}
+
+function LivePublish({ setScreen, demoEmpty = false }: { setScreen: (screen: Screen) => void; demoEmpty?: boolean }) {
   const [view, setView] = useState('Calendar');
   const [week, setWeek] = useState(() => weekStartIST(new Date()));
   const [posts, setPosts] = useState<PostDto[] | null>(null);
@@ -844,7 +960,9 @@ function InsightCard({ tag, tone, title, children, onOpen }: { tag: string; tone
 }
 
 function Debrief({ setScreen, demoState = 'full' }: { setScreen: (s: Screen) => void; demoState?: 'full' | 'empty' | 'loading' }) {
+  const { me } = useMe();
   const [rulesOpen, setRulesOpen] = useState(false);
+  if (me && demoState === 'full') return <ComingSoon title="Weekly debrief" heading="Your results, every Monday" body="Once YouTube and Instagram approve read access, Spinoffly will show which clips held viewers, what to post more of, and how its ranking learns from your results. Until then, ranking learns from the clips you approve and skip." />;
   if (demoState === 'loading') return <Skeleton type="debrief" />;
   if (demoState === 'empty') return <div><PageTitle title="Weekly debrief" /><section className="empty-upload"><span className="empty-icon"><Icon name="chart" size={28} /></span><h2>Your first debrief is taking shape</h2><p>Post a few clips and your first debrief arrives next Monday.</p><Button onClick={() => setScreen('clips')}>Review your clips</Button></section></div>;
   return <div><PageTitle eyebrow={<>WEEKLY DEBRIEF · 7–13 DEC <span className="best-week">Best week this month</span></>} title={<><span className="headline-highlight">Question hooks won</span> this week. Spinoffly is picking more of them.</>} action={<Badge tone="orange">Coming soon after launch</Badge>} />
@@ -857,6 +975,8 @@ function Debrief({ setScreen, demoState = 'full' }: { setScreen: (s: Screen) => 
 }
 
 function Ideas({ setScreen }: { setScreen: (screen: Screen) => void }) {
+  const { me } = useMe();
+  if (me) return <ComingSoon title="Ideas" heading="Video ideas from your comments" body="Spinoffly will group the questions your audience keeps asking into ideas for your next long video. This needs read access to your comments, which comes with the Debrief." />;
   const items = [
     ['How much should I charge a brand for one Reel?', '47', 'Brand deal pricing'],
     ['How do you follow up on an unpaid invoice?', '31', 'Freelance payments'],
@@ -869,14 +989,30 @@ function Ideas({ setScreen }: { setScreen: (screen: Screen) => void }) {
 }
 
 function Settings({ openDemo }: { openDemo: (screen: Screen, state: string) => void }) {
-  const { me } = useMe();
+  const { me, refresh } = useMe();
   const [language, setLanguage] = useState('Hinglish');
   const [toast, setToast] = useState('');
+  useEffect(() => { if (me) setLanguage(LANGUAGE_LABELS[me.workspace.defaultLanguage] ?? 'Hinglish'); }, [me]);
+  const chooseLanguage = async (label: string) => {
+    setLanguage(label);
+    if (!me) return;
+    try { await api.updateWorkspace({ defaultLanguage: LANGUAGE_CODES[label] }); refresh(); setToast('Default language saved'); } catch { setToast('Could not save'); }
+  };
+  const usage = me?.usage;
+  const planLine = !usage ? null : usage.plan === 'none' ? 'No plan yet. Your first video is ₹99 (up to 30 min); Creator is ₹999 a month for 4 hours.'
+    : usage.plan === 'trial' ? `Try it: one video up to 30 min${usage.trialUsed ? ' (used)' : ''}.`
+    : `${PLANS[usage.plan].label}: ${formatMinutes(usage.usedMinutes)} of ${formatMinutes(usage.limitMinutes)} used this month${usage.resetsAt ? `, resets ${new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' }).format(new Date(usage.resetsAt))}` : ''}.`;
   return <div><PageTitle title="Settings & billing" description="Manage your accounts, defaults, and plan." />
-    <SectionHeading title="Connected accounts" /><ConnectedAccounts notify={setToast} country={me?.workspace.country ?? 'IN'} />
-    <SectionHeading title="Voice & language" /><section className="card settings-section"><div><strong>Default caption language</strong><p>Spinoffly can still suggest a different language when your results support it.</p></div><LanguagePills selected={language} onSelect={setLanguage} /></section>
-    <SectionHeading title="Plan" />{me && <p className="usage-line">{me.usage.plan === 'free' ? `You're on the free trial: one video, up to ${me.usage.maxVideoMinutes} min${me.usage.trialUsed ? ' (used)' : ''}.` : `You're on ${PLANS[me.usage.plan].label}: ${formatMinutes(me.usage.usedMinutes)} of ${formatMinutes(me.usage.limitMinutes)} used this month. Resets ${new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' }).format(new Date(me.usage.resetsAt))}.`}</p>}
-    <div className="plans">{(['creator', 'pro', 'agency'] as const).map(id => { const plan = PLANS[id]; const current = (me?.usage.plan ?? 'creator') === id; const seats = { creator: '1 creator', pro: '3 creators', agency: '10 creators' }[id]; return <article className={`plan-card ${current ? 'popular' : ''}`} key={id}>{current && <span className="popular-badge">CURRENT PLAN</span>}<h3>{plan.label}</h3><p className="plan-price">₹{plan.priceInr!.toLocaleString('en-IN')}<span>/mo</span></p><p>{formatMinutes(plan.monthlyMinutes)} of video a month · videos up to {formatMinutes(plan.maxVideoMinutes)} · {seats}</p><div className="plan-rule"><Icon name="check" size={16} /> Rendering, languages, edits and posting are unlimited.</div><Button variant={current ? 'primary' : 'secondary'} className="is-disabled">{current ? 'Current plan' : 'Upgrades open soon'}</Button></article>; })}</div>
+    <SectionHeading title="Connected accounts" />{me && !me.features.autoPosting ? <section className="card coming-soon"><p>Linking your accounts turns on with automatic posting. For now, download each final video from the Clip Picker and post it with the caption Spinoffly wrote.</p></section> : <ConnectedAccounts notify={setToast} country={me?.workspace.country ?? 'IN'} />}
+    <SectionHeading title="Voice & language" /><section className="card settings-section"><div><strong>Default caption language</strong><p>Spinoffly can still suggest a different language when your results support it.</p></div><LanguagePills selected={language} onSelect={chooseLanguage} /></section>
+    <SectionHeading title="Plan" />{planLine && <p className="usage-line">{planLine}</p>}
+    <div className="plans">{(['trial', 'creator', 'pro', 'agency'] as const).map(id => {
+      const plan = PLANS[id]; const current = usage?.plan === id; const onSale = plan.seats === 1;
+      return <article className={`plan-card ${current ? 'popular' : ''}`} key={id}>{current && <span className="popular-badge">CURRENT PLAN</span>}<h3>{plan.label}</h3>
+        <p className="plan-price">₹{plan.priceInr!.toLocaleString('en-IN')}<span>{plan.oneTime ? ' once' : '/mo'}</span></p>
+        <p>{plan.oneTime ? `1 video up to ${plan.maxVideoMinutes} min` : `${formatMinutes(plan.monthlyMinutes)} of video a month · videos up to ${formatMinutes(plan.maxVideoMinutes)}`} · {plan.seats === 1 ? '1 creator' : `${plan.seats} creators`}</p>
+        <div className="plan-rule"><Icon name="check" size={16} /> Final videos, extra languages and edits included, within fair use.</div>
+        <Button variant={current ? 'primary' : 'secondary'} className="is-disabled">{current ? 'Current plan' : onSale ? 'Set up by hand in the beta' : 'Opens with team seats'}</Button></article>; })}</div>
     <SectionHeading title="Danger zone" /><section className="card danger-zone"><div><strong>Delete account</strong><p>Permanently remove your projects, clips, and connected accounts.</p></div><Button variant="danger">Delete account</Button></section>
     <SectionHeading title="Demo states" /><details className="demo-menu"><summary>Demo states</summary><div><button onClick={() => openDemo('dashboard', 'empty')}>Preview new-user empty state</button><button onClick={() => openDemo('clips', 'loading')}>Preview loading skeleton · Clip Picker</button><button onClick={() => openDemo('publish', 'empty')}>Preview empty state · Publish</button><button onClick={() => openDemo('debrief', 'loading')}>Preview loading skeleton · Debrief</button><button onClick={() => openDemo('debrief', 'empty')}>Preview empty state · Debrief</button></div></details>
     {toast && <Toast message={toast} onDismiss={() => setToast('')} />}
@@ -897,7 +1033,9 @@ export default function SpinofflyApp() {
 }
 
 function AppShell() {
-  const [screen, setScreen] = useState<Screen>('onboarding');
+  const { me } = useMe();
+  // Signed in: the dashboard. Sample mode (no API): the onboarding tour.
+  const [screen, setScreen] = useState<Screen>(me ? 'dashboard' : 'onboarding');
   const [globalToast, setGlobalToast] = useState('');
   const [demoState, setDemoState] = useState('');
   const [videoId, setVideoId] = useState<string | null>(null);
@@ -917,7 +1055,7 @@ function AppShell() {
   const navigate = (destination: Screen) => { setDemoState(''); setScreen(destination); };
   const openDemo = (destination: Screen, state: string) => { setDemoState(state); setScreen(destination); };
   const content: Record<Screen, ReactNode> = {
-    dashboard: <Dashboard setScreen={navigate} demoEmpty={demoState === 'empty'} />,
+    dashboard: <Dashboard setScreen={navigate} demoEmpty={demoState === 'empty'} onOpenVideo={onVideo} />,
     onboarding: <Onboarding setScreen={navigate} />,
     upload: <Upload setScreen={navigate} notify={setGlobalToast} onVideo={onVideo} />,
     clips: <ClipPicker setScreen={navigate} demoLoading={demoState === 'loading'} videoId={videoId} onEdit={setEditClipId} />,

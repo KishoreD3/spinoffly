@@ -2,6 +2,8 @@ import {
   UPLOAD_PART_BYTES,
   type AccountsResponse,
   type MeDto,
+  type DashboardDto,
+  type WorkspaceUpdateBody,
   type Platform,
   type PostDto,
   type SchedulePostsBody,
@@ -56,6 +58,8 @@ export const api = {
       body: JSON.stringify(body),
     }),
   me: () => request<MeDto>('/v1/me'),
+  dashboard: () => request<DashboardDto>('/v1/dashboard'),
+  updateWorkspace: (body: WorkspaceUpdateBody) => request<void>('/v1/workspace', { method: 'PATCH', body: JSON.stringify(body) }),
   /** Starts Google sign-in: the API answers with Google's page, and Google returns the creator here. */
   signInWithGoogle: () =>
     request<{ url?: string }>('/api/auth/sign-in/social', {
@@ -96,11 +100,11 @@ export function readDuration(file: File): Promise<number | null> {
   });
 }
 
-export async function uploadVideo(file: File, title: string, onProgress?: (fraction: number) => void, durationSeconds?: number | null) {
+export async function uploadVideo(file: File, title: string, onProgress?: (fraction: number) => void, durationSeconds?: number | null, language?: Language) {
   const contentType = file.type === 'video/quicktime' ? 'video/quicktime' : 'video/mp4';
   const start = await request<CreateUploadResponse>('/v1/uploads', {
     method: 'POST',
-    body: JSON.stringify({ title, contentType, bytes: file.size, ...(durationSeconds ? { durationSeconds } : {}) }),
+    body: JSON.stringify({ title, contentType, bytes: file.size, ...(durationSeconds ? { durationSeconds } : {}), ...(language ? { language } : {}) }),
   });
 
   const parts: { partNumber: number; etag: string }[] = [];

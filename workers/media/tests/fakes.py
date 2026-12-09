@@ -28,8 +28,15 @@ class FakeTranscriber:
 class FakeWriter:
     def __init__(self) -> None:
         self.version_calls: list[tuple[int, str]] = []
+        self._tokens = (0, 0)
+
+    def take_usage(self) -> tuple[int, int]:
+        # Every call "uses" 2,000 tokens in and 800 out, so cost recording can be checked.
+        used, self._tokens = self._tokens, (0, 0)
+        return used
 
     def find_candidates(self, segments, language):
+        self._tokens = (self._tokens[0] + 2000, self._tokens[1] + 800)
         # Three non-overlapping windows of 5 segments (~20 s each), plus one too short to keep.
         return [
             Candidate(0, 4, "Kya aapko pata hai?", 80, ["Question opener"], "question", "brand pricing"),
@@ -40,5 +47,6 @@ class FakeWriter:
 
     def write_versions(self, clips, language, voice_samples):
         self.version_calls.append((len(clips), language))
+        self._tokens = (self._tokens[0] + 2000, self._tokens[1] + 800)
         return [[Version(p, f"hook {i} {p}", f"caption {i} {p} in {language}") for p in ("instagram", "youtube", "linkedin", "x")]
                 for i, _ in enumerate(clips)]

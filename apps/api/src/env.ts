@@ -15,6 +15,8 @@ const Env = z.object({
   AYRSHARE_API_KEY: z.string().optional().transform((v) => v || undefined),
   /** Only for tests against a local stand-in; production uses Ayrshare's own address. */
   AYRSHARE_BASE_URL: z.string().url().optional().or(z.literal('').transform(() => undefined)),
+  /** Automatic posting through the posting service. Off until enough creators pay for it. */
+  AUTO_POSTING: z.enum(['on', 'off']).default('off'),
   SECRETS_KEY: z.string().optional().transform((v) => v || undefined),
   // Sign-in (Phase 5). Sign-in is on when BETTER_AUTH_SECRET is set.
   API_PUBLIC_URL: z.string().url().default('http://localhost:8787'),

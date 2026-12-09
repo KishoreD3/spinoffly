@@ -6,8 +6,12 @@ import { loadEnv } from './env.js';
 import { createAyrshare } from './posting.js';
 import { createSecrets } from './secrets.js';
 import { createStorage } from './storage.js';
+import { planMarginProblems } from '@spinoffly/shared';
 
 const env = loadEnv();
+// Never run with prices that could lose money on a creator.
+const problems = planMarginProblems();
+if (problems.length > 0) throw new Error(`Plans could lose money:\n  ${problems.join('\n  ')}`);
 const { db, client } = createDb(env.DATABASE_URL);
 const google = env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET ? { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET } : undefined;
 const auth = env.BETTER_AUTH_SECRET
@@ -26,6 +30,7 @@ if (!auth) console.log(JSON.stringify({ level: 'warn', message: 'BETTER_AUTH_SEC
 const app = createApp({
   auth,
   googleSignIn: !!google,
+  autoPosting: env.AUTO_POSTING === 'on',
   db,
   storage: createStorage(env),
   webOrigin: env.WEB_ORIGIN,

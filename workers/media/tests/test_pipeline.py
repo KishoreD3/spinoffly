@@ -1,4 +1,5 @@
 """End-to-end over a real Postgres with stand-ins for Sarvam and Claude."""
+import math
 import uuid
 
 from conftest import LocalStorage
@@ -51,6 +52,11 @@ def test_full_pipeline_produces_ranked_clips_with_captions(db, video_row, long_v
         (vid,),
     ).fetchone()[0]
     assert n_versions == 12  # 3 clips x 4 platforms (Instagram, YouTube, LinkedIn, X)
+    # Every paid step is in the cost ledger: transcription by minute, Claude by tokens.
+    costs = dict(db.execute(
+        "SELECT kind, sum(paise) FROM usage_costs WHERE video_id = %s GROUP BY kind", (vid,)
+    ).fetchall())
+    assert costs["stt"] >= 1 and costs["ai"] == 2 * (math.ceil(2000 * 0.0176 + 800 * 0.088))
     assert storage.uploaded[f"transcripts/{video_row['workspace_id']}/{vid}.json"] == "application/json"
 
 

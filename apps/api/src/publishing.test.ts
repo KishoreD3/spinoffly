@@ -1,5 +1,5 @@
 import type { Database } from '@spinoffly/db';
-import { suggestSlots } from '@spinoffly/shared';
+import { PLANS, costCapPaise, planMarginProblems, spendRefusal, suggestSlots } from '@spinoffly/shared';
 import { describe, expect, it } from 'vitest';
 import { createApp } from './app.js';
 import { createAyrshare } from './posting.js';
@@ -55,9 +55,10 @@ describe('publishing routes', () => {
     const res = await app.request('/v1/social/accounts');
     expect(await res.json()).toEqual({ configured: false, accounts: [] });
   });
-  it('refuses to link accounts until the posting key is set', async () => {
-    const res = await app.request('/v1/social/connect', { method: 'POST' });
-    expect(res.status).toBe(503);
+  it('refuses to link accounts while automatic posting is off, or without the posting key', async () => {
+    expect((await app.request('/v1/social/connect', { method: 'POST' })).status).toBe(403);
+    const on = createApp({ db, storage, webOrigin: 'http://localhost:3000', devWorkspaceId: WS, autoPosting: true });
+    expect((await on.request('/v1/social/connect', { method: 'POST' })).status).toBe(503);
   });
   it('validates a schedule request before the database', async () => {
     const bad = [
@@ -98,5 +99,29 @@ describe('ayrshare client', () => {
   it('turns a posting-service error into a readable message', async () => {
     const fake = (async () => new Response(JSON.stringify({ status: 'error', message: 'Profile title already exists' }), { status: 400 })) as unknown as typeof fetch;
     await expect(createAyrshare('KEY', fake).createProfile('x')).rejects.toThrow('Profile title already exists');
+  });
+});
+
+describe('no loss on any creator', () => {
+  it('every paid plan fits its hours inside its spending cap', () => {
+    expect(planMarginProblems()).toEqual([]);
+  });
+  it('we keep at least half of every price after the payment fee', () => {
+    for (const [id, plan] of Object.entries(PLANS)) {
+      if (!plan.priceInr) continue;
+      const price = plan.priceInr * 100;
+      const fee = price * 0.0236;
+      expect(price - fee - costCapPaise(id as keyof typeof PLANS)).toBeGreaterThanOrEqual(price / 2);
+    }
+  });
+  it('refuses spending past the cap, and without a plan', () => {
+    const base = { usedMinutes: 0, limitMinutes: 240, maxVideoMinutes: 120, trialUsed: false, resetsAt: null };
+    expect(spendRefusal({ ...base, plan: 'creator', spentPaise: 47_400, capPaise: 47_592 }, 300)).toMatch(/limit/);
+    expect(spendRefusal({ ...base, plan: 'creator', spentPaise: 1_000, capPaise: 47_592 }, 300)).toBeNull();
+    expect(spendRefusal({ ...base, plan: 'none', spentPaise: 0, capPaise: 0 }, 1)).toMatch(/Choose a plan/);
+  });
+  it('refuses scheduling while automatic posting is off', async () => {
+    const res = await app.request('/v1/posts', json('POST', { clipId: CLIP, language: 'hinglish', items: [{ platform: 'youtube', at: 'now' }] }));
+    expect(res.status).toBe(403);
   });
 });

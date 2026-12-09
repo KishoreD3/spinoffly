@@ -7,8 +7,10 @@ Flow:  upload ─┬─ video.probe
 from __future__ import annotations
 
 import json
+import math
 import os
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -134,6 +136,10 @@ def transcribe_video(conn: psycopg.Connection, ctx: Context, job: Job) -> Follow
     with tempfile.TemporaryDirectory() as tmp:
         chunks = transcribe.split_audio(ctx.storage.presigned_get(v["audio_key"]), tmp)
         per_chunk = ctx.need_transcriber().transcribe([p for p, _ in chunks], v["language"])
+    # Sarvam bills by audio minute: record it now, even if the transcript turns out empty.
+    usage.record(conn, v["workspace_id"], "stt", math.ceil(float(probed[1] or 0) / 60 * usage.STT_PAISE_PER_MINUTE),
+                 video_id=video_id, detail={"seconds": float(probed[1] or 0)})
+    conn.commit()
     words = transcribe.stitch(per_chunk, [o for _, o in chunks])
     if not words:
         raise ValueError("no speech found in this video")
@@ -173,6 +179,7 @@ def find_clips(conn: psycopg.Connection, ctx: Context, job: Job) -> FollowUps | 
     v = _video(conn, video_id)
     segments = _segments(conn, video_id)
     candidates = ctx.need_writer().find_candidates(segments, v["language"])
+    _record_ai(conn, ctx, v["workspace_id"], video_id, "find_clips")
     ranked = ranking.rank(candidates, segments, _format_history(conn, v["workspace_id"]))
     if not ranked:
         raise ValueError("no usable clip moments found")
@@ -216,6 +223,19 @@ def find_clips(conn: psycopg.Connection, ctx: Context, job: Job) -> FollowUps | 
     return [("clip.write_versions", {"videoId": video_id, "language": v["language"]})]
 
 
+def _record_ai(conn: psycopg.Connection, ctx: Context, workspace_id: str, video_id: str, what: str) -> None:
+    """Record what the Claude calls this thread just made cost, from the token counts Claude reports."""
+    from . import usage
+
+    take = getattr(ctx.writer, "take_usage", None)
+    if take is None:
+        return
+    tokens_in, tokens_out = take()
+    usage.record(conn, workspace_id, "ai", usage.ai_paise(tokens_in, tokens_out), video_id=video_id,
+                 detail={"step": what, "input_tokens": tokens_in, "output_tokens": tokens_out})
+    conn.commit()
+
+
 def write_versions(conn: psycopg.Connection, ctx: Context, job: Job) -> FollowUps | None:
     """Captions for every clip of a video (after ranking) or for chosen clips (a language asked for later)."""
     language = job.payload["language"]
@@ -241,11 +261,19 @@ def write_versions(conn: psycopg.Connection, ctx: Context, job: Job) -> FollowUp
 
     vid = str(todo[0][1])
     v = _video(conn, vid)
+    if clip_ids:  # a language asked for later: a new paid step, so check the plan first
+        from . import usage
+        from .queue import Permanent
+
+        reason = usage.budget_refusal(conn, v["workspace_id"], usage.ESTIMATE_PER_LANGUAGE)
+        if reason:
+            raise Permanent(reason)
     segments = _segments(conn, vid)
     clips = [{"title": r[2], "text": " ".join(s.text for s in segments
                                                if s.start >= float(r[3]) - 0.5 and s.end <= float(r[4]) + 0.5)}
              for r in todo]
     versions = ctx.need_writer().write_versions(clips, language, v["voice_samples"])
+    _record_ai(conn, ctx, v["workspace_id"], vid, f"captions:{language}")
     for row, per_clip in zip(todo, versions, strict=True):
         for ver in per_clip:
             conn.execute(
@@ -281,6 +309,13 @@ def render_clip(conn: psycopg.Connection, ctx: Context, job: Job) -> FollowUps |
         raise LookupError(f"clip {clip_id} not found")
     video_id, start, end, edit, workspace_id, source_key, src_w, src_h, language, words_key = row
     start, end, edit = float(start), float(end), edit or {}
+    from . import usage
+    from .queue import Permanent
+
+    reason = usage.budget_refusal(conn, str(workspace_id), math.ceil(end - start) * usage.ESTIMATE_PER_RENDER_SECOND)
+    if reason:
+        raise Permanent(reason)
+    began = time.perf_counter()
     conn.execute("UPDATE clips SET render_status = 'rendering', updated_at = now() WHERE id = %s", (clip_id,))
     conn.commit()
 
@@ -319,6 +354,9 @@ def render_clip(conn: psycopg.Connection, ctx: Context, job: Job) -> FollowUps |
         ffmpeg.render_vertical(source, start, duration, cw, ch, cy, facetrack.crop_x_expression(shots),
                                ass, FONTS_DIR, out, has_audio)
         ctx.storage.upload(out, key, "video/mp4")
+    seconds = time.perf_counter() - began
+    usage.record(conn, str(workspace_id), "render", math.ceil(seconds * usage.RENDER_PAISE_PER_SECOND),
+                 video_id=str(video_id), clip_id=clip_id, detail={"seconds": round(seconds, 1)})
     conn.execute(
         "UPDATE clips SET render_status = 'ready', render_key = %s, rendered_at = now(), updated_at = now() WHERE id = %s",
         (key, clip_id),
